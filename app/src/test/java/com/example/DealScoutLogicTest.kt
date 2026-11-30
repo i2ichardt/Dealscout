@@ -276,6 +276,10 @@ class DealScoutLogicTest {
                 assertTrue("Expected non-trivial product image for $asin, got ${bytes.size} bytes", bytes.size > 1000)
                 assertEquals(0xFF.toByte(), bytes[0])
                 assertEquals(0xD8.toByte(), bytes[1])
+                val decoded = javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(bytes))
+                assertNotNull("Expected JPEG bytes to decode cleanly for $asin", decoded)
+                assertTrue("Expected image width > 50px for $asin, got ${decoded!!.width}", decoded.width > 50)
+                assertTrue("Expected image height > 50px for $asin, got ${decoded.height}", decoded.height > 50)
             }
         }
     }
