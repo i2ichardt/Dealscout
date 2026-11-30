@@ -12,13 +12,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -27,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,9 +53,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.local.TrackedItemEntity
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.domain.DiscountVerifier
 import com.example.ui.theme.ErrorCrimson
+import com.example.ui.theme.VerifiedEmerald
 
 @Composable
 fun TrackAsinDialog(
@@ -136,6 +144,7 @@ fun ItemTrendBottomSheet(
     onDismiss: () -> Unit,
     onOpenAmazon: () -> Unit,
     onRefreshCamelHistory: () -> Unit,
+    onOpenGoogleAiModeSearch: () -> Unit,
     onToggleAlert: (Boolean) -> Unit,
     onUpdateThreshold: (Double?, Int?) -> Unit,
     onDelete: () -> Unit,
@@ -155,6 +164,7 @@ fun ItemTrendBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -233,6 +243,12 @@ fun ItemTrendBottomSheet(
                 Text("Sync CamelCamelCamel Price History")
             }
 
+            GoogleAiModeCard(
+                item = tracked.item,
+                aiVerified = tracked.analysis.aiSearchVerified,
+                onOpenGoogleAiModeSearch = onOpenGoogleAiModeSearch,
+            )
+
             HorizontalDivider()
 
             Row(
@@ -296,6 +312,95 @@ fun ItemTrendBottomSheet(
                     Spacer(Modifier.width(6.dp))
                     Text("Open Amazon")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoogleAiModeCard(
+    item: TrackedItemEntity,
+    aiVerified: Boolean?,
+    onOpenGoogleAiModeSearch: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        ),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Google Search AI Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                if (aiVerified != null) {
+                    Surface(
+                        color = (if (aiVerified) VerifiedEmerald else ErrorCrimson).copy(alpha = 0.14f),
+                        shape = MaterialTheme.shapes.small,
+                    ) {
+                        Text(
+                            text = if (aiVerified) "Verified ✓" else "Not on Sale ✕",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (aiVerified) VerifiedEmerald else ErrorCrimson,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Runs a Google.com AI Mode search asking for structured JSON price history and parses the answer automatically.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (item.aiAvgPriceCents != null) {
+                val avgStr = DiscountVerifier.formatPrice(item.aiAvgPriceCents)
+                val lowStr = item.aiLowPriceCents?.let(DiscountVerifier::formatPrice) ?: "—"
+                val highStr = item.aiHighPriceCents?.let(DiscountVerifier::formatPrice) ?: "—"
+                Text(
+                    text = "AI Search Avg $avgStr • Low $lowStr • High $highStr",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (!item.aiSummary.isNullOrBlank()) {
+                    Text(
+                        text = item.aiSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenGoogleAiModeSearch,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_price_history_button"),
+            ) {
+                Text(if (item.aiAvgPriceCents != null) "Re-run Google AI Mode Search" else "Search Google AI Mode History")
             }
         }
     }

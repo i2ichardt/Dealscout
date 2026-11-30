@@ -12,6 +12,7 @@ import com.example.data.remote.AmazonFetchResult
 import com.example.data.remote.AmazonProductListing
 import com.example.data.remote.CamelCamelCamelService
 import com.example.data.remote.CamelProductHistory
+import com.example.data.remote.GoogleAiModeSearchResult
 import com.example.domain.AmazonAppNavigator
 import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
@@ -67,6 +68,9 @@ class DealRepository(
                 camelAvgCents = item.camelAvgPriceCents,
                 camelLowCents = item.camelLowPriceCents,
                 camelHighCents = item.camelHighPriceCents,
+                aiAvgCents = item.aiAvgPriceCents,
+                aiLowCents = item.aiLowPriceCents,
+                aiHighCents = item.aiHighPriceCents,
             )
             TrackedItemWithHistory(
                 item = item,
@@ -155,6 +159,20 @@ class DealRepository(
                 AmazonFetchResult.Success(history)
             }
         }
+    }
+
+    suspend fun saveAiModePriceHistory(result: GoogleAiModeSearchResult) {
+        val existing = dao.getTrackedItemByAsin(result.asin) ?: return
+        val now = System.currentTimeMillis()
+        val updated = existing.copy(
+            aiAvgPriceCents = result.averagePriceCents,
+            aiLowPriceCents = result.lowestPriceCents ?: existing.aiLowPriceCents,
+            aiHighPriceCents = result.highestPriceCents ?: existing.aiHighPriceCents,
+            aiSummary = result.summary ?: existing.aiSummary,
+            aiLastFetchedAtMs = now,
+        )
+        dao.upsertTrackedItem(updated)
+        evaluateAndNotifyIfQualifies(updated, settingsRepo.getSettingsOnce(), sendNotifications = false)
     }
 
     suspend fun trackAsinOrUrl(
@@ -298,9 +316,15 @@ class DealRepository(
         dao.markAlertRead(id)
     }
 
-    suspend fun runFullDealScan(sendNotifications: Boolean): ScanSummary {
+    suspend fun runFullDealScan(
+        sendNotifications: Boolean,
+        verifyHistory: Boolean? = null,
+    ): ScanSummary {
         val settings = settingsRepo.getSettingsOnce()
-        val trackedItems = dao.getTrackedItemsOnce().filter { it.isAlertActive }
+        val shouldVerify = verifyHistory ?: settings.verifyAgainstHistory
+        val trackedItems = dao.getTrackedItemsOnce().filter {
+            it.isAlertActive && (shouldVerify || it.isSpecificWatchlist)
+        }
         val activeQueries = dao.getActiveWatchedQueriesOnce()
 
         var scannedItems = 0
@@ -318,8 +342,8 @@ class DealRepository(
                 is AmazonFetchResult.Success -> {
                     scannedItems++
                     val listing = res.data
-                    val needsCamelRefresh = item.camelLastFetchedAtMs == null ||
-                        (now - item.camelLastFetchedAtMs) > camelRefreshWindowMs
+                    val needsCamelRefresh = shouldVerify &&
+                        (item.camelLastFetchedAtMs == null || (now - item.camelLastFetchedAtMs) > camelRefreshWindowMs)
                     val camelHistory = if (needsCamelRefresh) {
                         (camelService.fetchProductHistory(item.asin) as? AmazonFetchResult.Success)?.data
                     } else null
@@ -379,24 +403,36 @@ class DealRepository(
                         } ?: 0
                         claimedPct >= settings.minDiscountPercent ||
                             badgePct >= settings.minDiscountPercent ||
-                            listing.dealBadge != null
-                    }.ifEmpty { res.data.take(8) }
+                            (listing.dealBadge != null && claimedPct == 0 && badgePct == 0)
+                    }.ifEmpty {
+                        res.data.filter { (it.listPriceCents ?: 0) > it.currentPriceCents }
+                    }.ifEmpty {
+                        res.data.take(12)
+                    }
 
-                    for (candidate in onSaleCandidates.take(12)) {
+                    val candidateLimit = if (shouldVerify) 15 else 25
+                    for (candidate in onSaleCandidates.take(candidateLimit)) {
                         scannedItems++
-                        val productDetail = (amazonService.fetchProductPage(candidate.asin, wq.label) as? AmazonFetchResult.Success)?.data
-                        val resolved = productDetail ?: candidate
+                        val existing = dao.getTrackedItemByAsin(candidate.asin)
+
+                        val resolved = if (shouldVerify) {
+                            (amazonService.fetchProductPage(candidate.asin, wq.label) as? AmazonFetchResult.Success)?.data
+                                ?: candidate
+                        } else {
+                            candidate
+                        }
 
                         recordSnapshotIfNeeded(
                             asin = resolved.asin,
                             priceCents = resolved.currentPriceCents,
                             listPriceCents = resolved.listPriceCents,
                             nowMs = now,
-                            source = "AMAZON_PRODUCT",
+                            source = if (shouldVerify) "AMAZON_PRODUCT" else "AMAZON_SEARCH",
                         )
 
-                        val existing = dao.getTrackedItemByAsin(resolved.asin)
-                        val camelHistory = (camelService.fetchProductHistory(resolved.asin) as? AmazonFetchResult.Success)?.data
+                        val camelHistory = if (shouldVerify) {
+                            (camelService.fetchProductHistory(resolved.asin) as? AmazonFetchResult.Success)?.data
+                        } else null
                         camelHistory?.historyPoints?.forEach { pt ->
                             recordHistoricalPointIfMissing(resolved.asin, pt.priceCents, pt.timestampMs, "CAMEL_HISTORY")
                         }
@@ -404,18 +440,29 @@ class DealRepository(
                         val snaps = dao.getSnapshotsForAsinOnce(resolved.asin)
                         val analysis = DiscountVerifier.analyze(
                             currentPriceCents = resolved.currentPriceCents,
-                            listPriceCents = resolved.listPriceCents,
-                            amazonTypicalPriceCents = resolved.amazonTypicalPriceCents,
+                            listPriceCents = resolved.listPriceCents ?: existing?.listPriceCents,
+                            amazonTypicalPriceCents = resolved.amazonTypicalPriceCents ?: existing?.amazonTypicalPriceCents,
                             snapshots = snaps,
                             minDiscountPercent = settings.minDiscountPercent,
-                            verifyAgainstHistory = settings.verifyAgainstHistory,
+                            verifyAgainstHistory = if (shouldVerify) settings.verifyAgainstHistory else false,
                             camelAvgCents = camelHistory?.averagePriceCents ?: existing?.camelAvgPriceCents,
                             camelLowCents = camelHistory?.lowestPriceCents ?: existing?.camelLowPriceCents,
                             camelHighCents = camelHistory?.highestPriceCents ?: existing?.camelHighPriceCents,
+                            aiAvgCents = existing?.aiAvgPriceCents,
+                            aiLowCents = existing?.aiLowPriceCents,
+                            aiHighCents = existing?.aiHighPriceCents,
                         )
 
-                        if (analysis.meetsThreshold || analysis.status == VerificationStatus.INFLATED_LIST_PRICE || existing != null) {
-                            if (analysis.meetsThreshold) dealMatches++
+                        val shouldSave = !shouldVerify ||
+                            analysis.isVerifiedByAnySource ||
+                            analysis.meetsThreshold ||
+                            analysis.status == VerificationStatus.INFLATED_LIST_PRICE ||
+                            existing != null
+
+                        if (shouldSave) {
+                            if (analysis.meetsThreshold || (!shouldVerify && analysis.claimedDiscountPercent >= settings.minDiscountPercent)) {
+                                dealMatches++
+                            }
                             val entity = TrackedItemEntity(
                                 asin = resolved.asin,
                                 title = resolved.title,
@@ -428,6 +475,11 @@ class DealRepository(
                                 camelLowPriceCents = camelHistory?.lowestPriceCents ?: existing?.camelLowPriceCents,
                                 camelHighPriceCents = camelHistory?.highestPriceCents ?: existing?.camelHighPriceCents,
                                 camelLastFetchedAtMs = if (camelHistory != null) now else existing?.camelLastFetchedAtMs,
+                                aiAvgPriceCents = existing?.aiAvgPriceCents,
+                                aiLowPriceCents = existing?.aiLowPriceCents,
+                                aiHighPriceCents = existing?.aiHighPriceCents,
+                                aiSummary = existing?.aiSummary,
+                                aiLastFetchedAtMs = existing?.aiLastFetchedAtMs,
                                 targetPriceCents = existing?.targetPriceCents,
                                 customMinDiscountPercent = existing?.customMinDiscountPercent,
                                 rating = resolved.rating ?: existing?.rating,
@@ -439,7 +491,7 @@ class DealRepository(
                                 createdAtMs = existing?.createdAtMs ?: now,
                             )
                             dao.upsertTrackedItem(entity)
-                            if (entity.isAlertActive && evaluateAndNotifyIfQualifies(entity, settings, sendNotifications)) {
+                            if (shouldVerify && entity.isAlertActive && evaluateAndNotifyIfQualifies(entity, settings, sendNotifications)) {
                                 alertsTriggered++
                             }
                         }
@@ -477,6 +529,9 @@ class DealRepository(
             camelAvgCents = item.camelAvgPriceCents,
             camelLowCents = item.camelLowPriceCents,
             camelHighCents = item.camelHighPriceCents,
+            aiAvgCents = item.aiAvgPriceCents,
+            aiLowCents = item.aiLowPriceCents,
+            aiHighCents = item.aiHighPriceCents,
         )
 
         if (!analysis.meetsThreshold) return false

@@ -79,8 +79,10 @@ fun DashboardScreen(
     watchedQueries: List<WatchedQueryEntity>,
     settings: UserSettings,
     dashboardState: DashboardActionState,
+    onlySourceVerified: Boolean,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
+    onToggleOnlySourceVerified: (Boolean) -> Unit,
     onScanNow: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTrackDialog: () -> Unit,
@@ -93,7 +95,6 @@ fun DashboardScreen(
 ) {
     var activeFilter by remember { mutableStateOf(DashboardFilter.ALL) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
-    var onlySourceVerified by remember { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("MMM d, h:mm a", Locale.US) }
 
     val verifiedDealsCount = remember(trackedItems) {
@@ -170,6 +171,7 @@ fun DashboardScreen(
                         .joinToString(", ") { it.label }
                         .ifBlank { "No categories selected" },
                     lastScanMs = settings.lastBackgroundScanMs,
+                    onlySourceVerified = onlySourceVerified,
                     isScanning = dashboardState.isScanning,
                     timeFormat = timeFmt,
                     onScanNow = onScanNow,
@@ -257,7 +259,7 @@ fun DashboardScreen(
 
                     FilterChip(
                         selected = onlySourceVerified,
-                        onClick = { onlySourceVerified = !onlySourceVerified },
+                        onClick = { onToggleOnlySourceVerified(!onlySourceVerified) },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (onlySourceVerified) Icons.Filled.Check else Icons.Filled.VerifiedUser,
@@ -321,7 +323,7 @@ fun DashboardScreen(
                         onClearFilters = {
                             activeFilter = DashboardFilter.ALL
                             selectedCategory = null
-                            onlySourceVerified = false
+                            onToggleOnlySourceVerified(false)
                         },
                     )
                 }
@@ -414,6 +416,7 @@ private fun HeroBannerCard(
     minDiscountPercent: Int,
     activeCategoriesLabel: String,
     lastScanMs: Long,
+    onlySourceVerified: Boolean,
     isScanning: Boolean,
     timeFormat: SimpleDateFormat,
     onScanNow: () -> Unit,
@@ -459,8 +462,10 @@ private fun HeroBannerCard(
                 Text(
                     text = if (lastScanMs > 0L) {
                         "Categories: $activeCategoriesLabel • Last scan ${timeFormat.format(Date(lastScanMs))}"
+                    } else if (onlySourceVerified) {
+                        "Categories: $activeCategoriesLabel • Verifies deals via Amazon & CamelCamelCamel"
                     } else {
-                        "Categories: $activeCategoriesLabel • Verifies Amazon & CamelCamelCamel history"
+                        "Categories: $activeCategoriesLabel • Shows all ${minDiscountPercent}%+ Amazon deals (unverified)"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.88f),

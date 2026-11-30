@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Cancel
@@ -92,12 +93,12 @@ fun VerificationBadge(
         )
     }
 
-    val text = if (discountPercent > 0 &&
-        (status == VerificationStatus.ALL_TIME_LOW || status == VerificationStatus.GENUINE_DEAL)
-    ) {
-        "${status.label} • -${discountPercent}%"
-    } else {
-        status.label
+    val text = when {
+        discountPercent > 0 && (status == VerificationStatus.ALL_TIME_LOW || status == VerificationStatus.GENUINE_DEAL) ->
+            "${status.label} • -${discountPercent}%"
+        discountPercent > 0 && status == VerificationStatus.TRACKING_BASELINE ->
+            "Amazon Deal • -${discountPercent}%"
+        else -> status.label
     }
 
     Surface(
@@ -309,6 +310,14 @@ fun DealProductCard(
                     verifiedIcon = Icons.Filled.Timeline,
                     modifier = Modifier.testTag("camel_verified_badge_$asin"),
                 )
+                if (analysis.aiSearchVerified != null) {
+                    SourceVerificationIconPill(
+                        sourceName = "AI Search",
+                        verified = analysis.aiSearchVerified,
+                        verifiedIcon = Icons.Filled.AutoAwesome,
+                        modifier = Modifier.testTag("ai_verified_badge_$asin"),
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

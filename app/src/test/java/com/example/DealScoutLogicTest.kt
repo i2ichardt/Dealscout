@@ -3,6 +3,7 @@ package com.example
 import com.example.data.local.PriceSnapshotEntity
 import com.example.data.remote.AmazonDirectService
 import com.example.data.remote.CamelCamelCamelService
+import com.example.data.remote.GoogleAiModeParser
 import com.example.domain.AmazonAppNavigator
 import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
@@ -183,5 +184,66 @@ class DealScoutLogicTest {
         assertNotNull(item.rating)
         assertEquals(14210, item.reviewCount)
         assertEquals("Limited time deal", item.dealBadge)
+    }
+
+    @Test
+    fun `google AI mode parser ignores echoed prompt template and parses real JSON answer`() {
+        val pageText = """
+            Search: Amazon US price history for ASIN B00U26V4VQ (Catan, $29.97). Reply ONLY with valid JSON using real USD numbers (> 0): {"asin":"B00U26V4VQ","averagePriceUsd":0,"lowestPriceUsd":0,"highestPriceUsd":0,"summary":"1 sentence"}
+            AI Mode
+            Here is the price history:
+            ```json
+            {
+              "asin": "B00U26V4VQ",
+              "averagePriceUsd": 44.50,
+              "lowestPriceUsd": 24.99,
+              "highestPriceUsd": 54.99,
+              "summary": "Typically sells around $44.50; current price is near the 52-week low."
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = GoogleAiModeParser.parseFromPageText(pageText, "B00U26V4VQ")
+        assertNotNull(parsed)
+        assertEquals("B00U26V4VQ", parsed!!.asin)
+        assertEquals(4450, parsed.averagePriceCents)
+        assertEquals(2499, parsed.lowestPriceCents)
+        assertEquals(5499, parsed.highestPriceCents)
+    }
+
+    @Test
+    fun `google AI mode parser falls back to labeled USD text when JSON omitted`() {
+        val pageText = """
+            Reply ONLY with valid JSON using real USD numbers (> 0): {"asin":"B00U26V4VQ","averagePriceUsd":0,"lowestPriceUsd":0,"highestPriceUsd":0,"summary":"1 sentence"}
+            AI Mode Answer:
+            Average price: $46.25
+            Lowest price: $27.50
+            Highest price: $59.99
+        """.trimIndent()
+
+        val parsed = GoogleAiModeParser.parseFromPageText(pageText, "B00U26V4VQ")
+        assertNotNull(parsed)
+        assertEquals(4625, parsed!!.averagePriceCents)
+        assertEquals(2750, parsed.lowestPriceCents)
+        assertEquals(5999, parsed.highestPriceCents)
+    }
+
+    @Test
+    fun `discount verifier sets aiSearchVerified and isVerifiedByAnySource when AI history confirms deal`() {
+        val analysis = DiscountVerifier.analyze(
+            currentPriceCents = 2997,
+            listPriceCents = 5500,
+            amazonTypicalPriceCents = null,
+            snapshots = emptyList(),
+            minDiscountPercent = 25,
+            verifyAgainstHistory = true,
+            aiAvgCents = 4450,
+            aiLowCents = 2499,
+            aiHighCents = 5499,
+        )
+
+        assertEquals(true, analysis.aiSearchVerified)
+        assertTrue(analysis.isVerifiedByAnySource)
+        assertTrue(analysis.meetsThreshold)
     }
 }

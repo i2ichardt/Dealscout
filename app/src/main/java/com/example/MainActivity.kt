@@ -64,6 +64,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.domain.AmazonAppNavigator
 import com.example.ui.DealScoutViewModel
 import com.example.ui.components.AmazonCaptchaWebViewDialog
+import com.example.ui.components.GoogleAiModeWebViewDialog
 import com.example.ui.components.ItemTrendBottomSheet
 import com.example.ui.components.TrackAsinDialog
 import com.example.ui.screens.AlertsLogScreen
@@ -111,6 +112,7 @@ fun DealScoutApp() {
     val unreadAlertCount by viewModel.unreadAlertCount.collectAsStateWithLifecycle()
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val monitorLookupState by viewModel.monitorLookupState.collectAsStateWithLifecycle()
+    val onlySourceVerified by viewModel.onlySourceVerified.collectAsStateWithLifecycle()
 
     var hasNotificationPermission by remember {
         mutableStateOf(
@@ -279,9 +281,11 @@ fun DealScoutApp() {
                                 watchedQueries = watchedQueries,
                                 settings = settings,
                                 dashboardState = dashboardState,
+                                onlySourceVerified = onlySourceVerified,
                                 hasNotificationPermission = hasNotificationPermission,
                                 onRequestNotificationPermission = requestNotifications,
-                                onScanNow = viewModel::runManualScan,
+                                onToggleOnlySourceVerified = viewModel::setOnlySourceVerified,
+                                onScanNow = { viewModel.runManualScan() },
                                 onOpenSettings = { navigateTo(SettingsRoute) },
                                 onOpenTrackDialog = { showTrackDialog = true },
                                 onSelectTrendAsin = viewModel::selectTrendAsin,
@@ -370,11 +374,25 @@ fun DealScoutApp() {
             onDismiss = { viewModel.openDetailSheet(null) },
             onOpenAmazon = { openInAmazon(sheetItem.item.asin) },
             onRefreshCamelHistory = { viewModel.refreshCamelHistoryForItem(sheetItem.item.asin) },
+            onOpenGoogleAiModeSearch = { viewModel.openAiModeSearch(sheetItem.item.asin) },
             onToggleAlert = { active -> viewModel.toggleItemAlert(sheetItem.item.asin, active) },
             onUpdateThreshold = { targetDollars, minPct ->
                 viewModel.updateItemThreshold(sheetItem.item.asin, targetDollars, minPct)
             },
             onDelete = { viewModel.deleteTrackedItem(sheetItem.item.asin) },
+        )
+    }
+
+    val aiModeItem = dashboardState.aiModeSearchAsin?.let { asin ->
+        trackedItems.firstOrNull { it.item.asin == asin }
+    }
+    if (aiModeItem != null) {
+        GoogleAiModeWebViewDialog(
+            asin = aiModeItem.item.asin,
+            title = aiModeItem.item.title,
+            currentPriceCents = aiModeItem.item.currentPriceCents,
+            onDismiss = { viewModel.openAiModeSearch(null) },
+            onResultParsed = viewModel::saveAiModeResult,
         )
     }
 

@@ -10,6 +10,7 @@ import com.example.data.local.UserSettings
 import com.example.data.local.WatchedQueryEntity
 import com.example.data.remote.AmazonFetchResult
 import com.example.data.remote.AmazonProductListing
+import com.example.data.remote.GoogleAiModeSearchResult
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.worker.PriceMonitorWorker
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +33,7 @@ data class DashboardActionState(
     val isAddingItem: Boolean = false,
     val statusMessage: String? = null,
     val captchaUrl: String? = null,
+    val aiModeSearchAsin: String? = null,
     val selectedTrendAsin: String? = null,
     val detailSheetAsin: String? = null,
 )
@@ -62,6 +64,13 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _monitorLookupState = MutableStateFlow(MonitorLookupState())
     val monitorLookupState: StateFlow<MonitorLookupState> = _monitorLookupState.asStateFlow()
+
+    private val _onlySourceVerified = MutableStateFlow(false)
+    val onlySourceVerified: StateFlow<Boolean> = _onlySourceVerified.asStateFlow()
+
+    fun setOnlySourceVerified(enabled: Boolean) {
+        _onlySourceVerified.value = enabled
+    }
 
     fun updateMonitorLookupQuery(query: String) {
         _monitorLookupState.update { it.copy(query = query) }
@@ -151,11 +160,14 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun runManualScan() {
+    fun runManualScan(verifyHistory: Boolean = _onlySourceVerified.value) {
         if (_dashboardState.value.isScanning) return
         viewModelScope.launch {
             _dashboardState.update { it.copy(isScanning = true, statusMessage = null) }
-            val summary = repository.runFullDealScan(sendNotifications = true)
+            val summary = repository.runFullDealScan(
+                sendNotifications = true,
+                verifyHistory = verifyHistory,
+            )
             if (summary.captchaUrl != null) {
                 _dashboardState.update {
                     it.copy(
@@ -165,8 +177,12 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } else {
-                val msg = "Scanned ${summary.scannedQueries} category(s) & ${summary.scannedItems} item(s). " +
-                    "${summary.alertsTriggered} new verified deal alert(s)."
+                val msg = if (verifyHistory) {
+                    "Scanned & verified ${summary.scannedItems} item(s) across ${summary.scannedQueries} category(s). " +
+                        "${summary.alertsTriggered} new alert(s)."
+                } else {
+                    "Found ${summary.scannedItems} deal(s) across ${summary.scannedQueries} category(s) without history verification."
+                }
                 _dashboardState.update {
                     it.copy(isScanning = false, statusMessage = msg)
                 }
@@ -180,6 +196,22 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openDetailSheet(asin: String?) {
         _dashboardState.update { it.copy(detailSheetAsin = asin) }
+    }
+
+    fun openAiModeSearch(asin: String?) {
+        _dashboardState.update { it.copy(aiModeSearchAsin = asin) }
+    }
+
+    fun saveAiModeResult(result: GoogleAiModeSearchResult) {
+        viewModelScope.launch {
+            repository.saveAiModePriceHistory(result)
+            _dashboardState.update {
+                it.copy(
+                    aiModeSearchAsin = null,
+                    statusMessage = "Parsed Google AI Mode history for ${result.asin}.",
+                )
+            }
+        }
     }
 
     fun dismissCaptchaDialog(retryAfterSuccess: Boolean = false) {
