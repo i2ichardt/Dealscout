@@ -69,13 +69,17 @@ class DealRepository(
                 aiLowCents = item.aiLowPriceCents,
                 aiHighCents = item.aiHighPriceCents,
             )
-            TrackedItemWithHistory(
-                item = item,
-                snapshots = snaps,
-                analysis = analysis,
+                TrackedItemWithHistory(
+                    item = item,
+                    snapshots = snaps,
+                    analysis = analysis,
+                )
+            }.sortedWith(
+                compareByDescending<TrackedItemWithHistory> { it.analysis.displayDiscountPercent }
+                    .thenByDescending { it.analysis.claimedDiscountPercent }
+                    .thenByDescending { it.item.lastCheckedAtMs },
             )
         }
-    }
 
     suspend fun findSpecificItemsOnAmazon(query: String): AmazonFetchResult<List<AmazonProductListing>> {
         val clean = query.trim()
@@ -102,7 +106,9 @@ class DealRepository(
         val entity = TrackedItemEntity(
             asin = detailed.asin,
             title = detailed.title,
-            imageUrl = detailed.imageUrl ?: existing?.imageUrl,
+            imageUrl = AmazonDirectService.normalizeImageUrl(detailed.imageUrl)
+                ?: AmazonDirectService.normalizeImageUrl(listing.imageUrl)
+                ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl),
             categoryQuery = existing?.categoryQuery ?: "Monitored Items",
             currentPriceCents = detailed.currentPriceCents,
             listPriceCents = detailed.listPriceCents ?: existing?.listPriceCents,
@@ -227,7 +233,8 @@ class DealRepository(
                 val entity = TrackedItemEntity(
                     asin = asin,
                     title = listing.title,
-                    imageUrl = listing.imageUrl,
+                    imageUrl = AmazonDirectService.normalizeImageUrl(listing.imageUrl)
+                        ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl),
                     categoryQuery = existing?.categoryQuery ?: "Monitored Items",
                     currentPriceCents = listing.currentPriceCents,
                     listPriceCents = listing.listPriceCents,
@@ -353,7 +360,8 @@ class DealRepository(
 
                     val updated = item.copy(
                         title = listing.title,
-                        imageUrl = listing.imageUrl ?: item.imageUrl,
+                        imageUrl = AmazonDirectService.normalizeImageUrl(listing.imageUrl)
+                            ?: AmazonDirectService.normalizeImageUrl(item.imageUrl),
                         currentPriceCents = listing.currentPriceCents,
                         listPriceCents = listing.listPriceCents ?: item.listPriceCents,
                         aiAvgPriceCents = aiResult?.averagePriceCents ?: item.aiAvgPriceCents,
@@ -468,7 +476,8 @@ class DealRepository(
                             val entity = TrackedItemEntity(
                                 asin = candidate.asin,
                                 title = candidate.title,
-                                imageUrl = candidate.imageUrl ?: existing?.imageUrl,
+                                imageUrl = AmazonDirectService.normalizeImageUrl(candidate.imageUrl)
+                                    ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl),
                                 categoryQuery = wq.label,
                                 currentPriceCents = candidate.currentPriceCents,
                                 listPriceCents = candidate.listPriceCents ?: existing?.listPriceCents,

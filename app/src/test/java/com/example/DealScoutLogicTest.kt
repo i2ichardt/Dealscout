@@ -154,4 +154,64 @@ class DealScoutLogicTest {
         assertEquals(2750, parsed.lowestPriceCents)
         assertEquals(5999, parsed.highestPriceCents)
     }
+
+    @Test
+    fun `amazon search html parser extracts lazy-loaded image when src is before class or uses data-src and srcset`() {
+        val sampleHtml = """
+            <div data-component-type="s-search-result" data-index="0" data-asin="B000000001">
+                <h2><a href="/dp/B000000001"><span>Item One Game</span></a></h2>
+                <img src="https://m.media-amazon.com/images/I/71first._AC_UL320_.jpg" class="s-image" />
+                <span class="a-price"><span class="a-offscreen">$19.99</span></span>
+            </div>
+            <div data-index="1" data-asin="B000000002">
+                <h2><a href="/dp/B000000002"><span>Item Two Expansion</span></a></h2>
+                <img class="s-image" src="https://m.media-amazon.com/images/G/01/transparent-pixel.gif" data-src="//m.media-amazon.com/images/I/81second._AC_UL480_.jpg" />
+                <span class="a-price"><span class="a-offscreen">$24.50</span></span>
+            </div>
+        """.trimIndent()
+
+        val parsed = AmazonDirectService().parseSearchHtml(sampleHtml, "boardgames")
+        assertEquals(2, parsed.size)
+        assertEquals("https://m.media-amazon.com/images/I/71first._AC_UL320_.jpg", parsed[0].imageUrl)
+        assertEquals("https://m.media-amazon.com/images/I/81second._AC_UL480_.jpg", parsed[1].imageUrl)
+    }
+
+    @Test
+    fun `amazon product html parser extracts mobile main-image and escaped hiRes JSON`() {
+        val mobileHtml = """
+            <html>
+                <span id="productTitle">Wingspan Board Game</span>
+                <img alt="Wingspan" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+                     data-a-dynamic-image="{&quot;https://m.media-amazon.com/images/I/91wingspan._AC_SX679_.jpg&quot;:[679,679]}"
+                     id="main-image" class="a-dynamic-image" />
+                <span class="a-price priceToPay"><span class="a-offscreen">$39.00</span></span>
+            </html>
+        """.trimIndent()
+
+        val parsed = AmazonDirectService().parseProductHtml(mobileHtml, "B07YQ641NQ", "Board Games")
+        assertNotNull(parsed)
+        assertEquals("https://m.media-amazon.com/images/I/91wingspan._AC_SX679_.jpg", parsed!!.imageUrl)
+    }
+
+    @Test
+    fun `deals sort cleanly by largest displayDiscountPercent on top`() {
+        val lowDiscount = DiscountVerifier.analyze(
+            currentPriceCents = 4000,
+            listPriceCents = 5000,
+            snapshots = emptyList(),
+            minDiscountPercent = 15,
+            verifyAgainstHistory = false,
+        )
+        val highDiscount = DiscountVerifier.analyze(
+            currentPriceCents = 2500,
+            listPriceCents = 5000,
+            snapshots = emptyList(),
+            minDiscountPercent = 15,
+            verifyAgainstHistory = false,
+        )
+
+        val sorted = listOf(lowDiscount, highDiscount).sortedByDescending { it.displayDiscountPercent }
+        assertEquals(50, sorted.first().displayDiscountPercent)
+        assertEquals(20, sorted.last().displayDiscountPercent)
+    }
 }

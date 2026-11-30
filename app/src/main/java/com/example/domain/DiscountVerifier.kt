@@ -30,6 +30,9 @@ data class VerifiedDealAnalysis(
 ) {
     val isVerifiedByAi: Boolean
         get() = aiSearchVerified == true
+
+    val displayDiscountPercent: Int
+        get() = if (genuineDiscountPercent > 0) genuineDiscountPercent else claimedDiscountPercent
 }
 
 object DiscountVerifier {

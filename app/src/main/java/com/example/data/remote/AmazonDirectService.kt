@@ -85,7 +85,7 @@ class AmazonDirectService(
 
     companion object {
         private const val BASE_URL = "https://www.amazon.com"
-        private const val USER_AGENT =
+        const val MOBILE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         fun defaultOkHttpClient(): OkHttpClient {
@@ -95,6 +95,36 @@ class AmazonDirectService(
                 .readTimeout(20, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
+        }
+
+        fun normalizeImageUrl(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            var cleaned = raw.trim()
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("\\u002F", "/")
+                .replace("\\u0026", "&")
+                .replace("\\/", "/")
+                .trim('"', '\'', ' ')
+            if (cleaned.startsWith("//")) {
+                cleaned = "https:$cleaned"
+            } else if (cleaned.startsWith("http://", ignoreCase = true)) {
+                cleaned = "https://" + cleaned.removePrefix("http://").removePrefix("HTTP://")
+            }
+            if (!cleaned.startsWith("https://", ignoreCase = true)) return null
+            val lower = cleaned.lowercase()
+            if (lower.contains("transparent-pixel") ||
+                lower.contains("grey-pixel") ||
+                lower.contains("white-pixel") ||
+                lower.contains("1x1") ||
+                lower.contains("spinner") ||
+                lower.contains("loading") ||
+                lower.contains("/images/g/") ||
+                lower.endsWith(".gif")
+            ) {
+                return null
+            }
+            return cleaned
         }
     }
 
@@ -156,7 +186,7 @@ class AmazonDirectService(
     private fun executeGet(url: String): AmazonFetchResult<String> {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", MOBILE_USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Cache-Control", "no-cache")
@@ -190,17 +220,24 @@ class AmazonDirectService(
         val results = mutableListOf<AmazonProductListing>()
         val seenAsins = mutableSetOf<String>()
 
-        // Split by search result containers carrying data-asin
-        val cardSplitRegex = Regex("""data-asin="([A-Z0-9]{10})"[^>]*data-component-type="s-search-result"""")
-        val altCardRegex = Regex("""data-asin="([A-Z0-9]{10})"[^>]*data-index="\d+"""")
+        // Match search result containers regardless of attribute order (data-asin before or after data-component-type/data-index)
+        val sResultDivRegex = Regex(
+            """<div\b[^>]*(?:data-component-type="s-search-result"[^>]*data-asin="([A-Z0-9]{10})"|data-asin="([A-Z0-9]{10})"[^>]*data-component-type="s-search-result")[^>]*>""",
+        )
+        val indexDivRegex = Regex(
+            """<div\b[^>]*(?:data-index="\d+"[^>]*data-asin="([A-Z0-9]{10})"|data-asin="([A-Z0-9]{10})"[^>]*data-index="\d+")[^>]*>""",
+        )
+        val legacySplitRegex = Regex("""data-asin="([A-Z0-9]{10})"[^>]*data-(?:component-type="s-search-result"|index="\d+")""")
 
-        val matches = cardSplitRegex.findAll(html).toList().ifEmpty {
-            altCardRegex.findAll(html).toList()
-        }
+        val rawMatches = (sResultDivRegex.findAll(html) + indexDivRegex.findAll(html))
+            .sortedBy { it.range.first }
+            .distinctBy { it.range.first }
+            .toList()
+        val matches = rawMatches.ifEmpty { legacySplitRegex.findAll(html).toList() }
 
         for (i in matches.indices) {
             val match = matches[i]
-            val asin = match.groupValues[1]
+            val asin = match.groupValues.drop(1).firstOrNull { it.length == 10 } ?: continue
             if (!seenAsins.add(asin)) continue
 
             val startIdx = match.range.first
@@ -220,13 +257,7 @@ class AmazonDirectService(
                 ),
             )?.decodeHtmlEntities()?.trim() ?: continue
 
-            val imageUrl = extractFirstGroup(
-                block,
-                listOf(
-                    Regex("""<img[^>]*class="[^"]*s-image[^"]*"[^>]*src="(https://[^"]+)""""),
-                    Regex("""src="(https://m\.media-amazon\.com/images/I/[^"]+)""""),
-                ),
-            )
+            val imageUrl = extractSearchCardImageUrl(block)
 
             // Extract current price (first non-strikethrough a-price > a-offscreen)
             val priceMatches = Regex("""<span class="a-price([^"]*)"[^>]*>.*?<span class="a-offscreen">(\$[\d,]+\.\d{2})</span>""", RegexOption.DOT_MATCHES_ALL)
@@ -306,15 +337,7 @@ class AmazonDirectService(
             ),
         )?.decodeHtmlEntities()?.trim() ?: "Amazon Product $asin"
 
-        val imageUrl = extractFirstGroup(
-            html,
-            listOf(
-                Regex("""id="landingImage"[^>]*data-old-hires="(https://[^"]+)""""),
-                Regex("""id="landingImage"[^>]*src="(https://[^"]+)""""),
-                Regex(""""hiRes":"(https://m\.media-amazon\.com/images/I/[^"]+)""""),
-                Regex("""src="(https://m\.media-amazon\.com/images/I/[^"]+\._AC_[^"]+)""""),
-            ),
-        )
+        val imageUrl = extractProductPageImageUrl(html)
 
         val currentPriceCents = extractFirstGroup(
             html,
@@ -368,6 +391,140 @@ class AmazonDirectService(
             dealBadge = dealBadge,
             categoryQuery = categoryQuery,
         )
+    }
+
+    private fun extractSearchCardImageUrl(block: String): String? {
+        val imgTags = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
+            .findAll(block)
+            .map { it.value }
+            .toList()
+
+        // 1. Prefer tags explicitly marked as s-image / product image regardless of attribute order
+        val primaryImgs = imgTags.filter { tag ->
+            tag.contains("s-image", ignoreCase = true) ||
+                tag.contains("s-product-image", ignoreCase = true)
+        }
+        for (tag in primaryImgs) {
+            extractImageFromImgTag(tag)?.let { return it }
+        }
+
+        // 2. Fallback to any <img> in the card pointing to Amazon product media (/images/I/)
+        for (tag in imgTags) {
+            val url = extractImageFromImgTag(tag) ?: continue
+            if (url.contains("/images/I/", ignoreCase = true)) {
+                return url
+            }
+        }
+
+        // 3. Fallback to any direct /images/I/ URL in attributes or embedded data inside the card
+        val directMedia = Regex(
+            """((?:https?:)?//(?:m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|ecx\.images-amazon\.com)/images/I/[^"'\s\\<>]+?\.(?:jpg|jpeg|png|webp))""",
+            RegexOption.IGNORE_CASE,
+        ).find(block)?.groupValues?.getOrNull(1)
+        normalizeImageUrl(directMedia)?.let { return it }
+
+        return null
+    }
+
+    private fun extractProductPageImageUrl(html: String): String? {
+        val imgTags = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
+            .findAll(html)
+            .map { it.value }
+            .toList()
+
+        // 1. Desktop (landingImage) and Mobile (main-image / a-dynamic-image) product hero tags
+        val prioritizedImgs = imgTags.filter { tag ->
+            tag.contains("landingImage", ignoreCase = true) ||
+                tag.contains("main-image", ignoreCase = true) ||
+                tag.contains("imgBlkFront", ignoreCase = true) ||
+                tag.contains("ebooksImgBlkFront", ignoreCase = true) ||
+                tag.contains("a-dynamic-image", ignoreCase = true) ||
+                tag.contains("data-old-hires", ignoreCase = true)
+        }
+        for (tag in prioritizedImgs) {
+            extractImageFromImgTag(tag)?.let { return it }
+        }
+
+        // 2. Embedded colorImages / imageGalleryData JSON (unescaped and JS-escaped quotes)
+        val jsonPatterns = listOf(
+            Regex(""""hiRes"\s*:\s*"((?:https?:)?//[^"]+)""""),
+            Regex("""\\"hiRes\\"\s*:\s*\\"((?:https?:)?//[^"\\]+)\\""""),
+            Regex(""""large"\s*:\s*"((?:https?:)?//[^"]+)""""),
+            Regex("""\\"large\\"\s*:\s*\\"((?:https?:)?//[^"\\]+)\\""""),
+            Regex(""""mainUrl"\s*:\s*"((?:https?:)?//[^"]+)""""),
+            Regex("""\\"mainUrl\\"\s*:\s*\\"((?:https?:)?//[^"\\]+)\\""""),
+            Regex(""""thumb"\s*:\s*"((?:https?:)?//[^"]+)""""),
+        )
+        for (pattern in jsonPatterns) {
+            val match = pattern.find(html)?.groupValues?.getOrNull(1)
+            normalizeImageUrl(match)?.let { return it }
+        }
+
+        // 3. OpenGraph / Twitter image meta tags
+        val metaOg = extractFirstGroup(
+            html,
+            listOf(
+                Regex("""<meta\b[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+                Regex("""<meta\b[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']""", RegexOption.IGNORE_CASE),
+            ),
+        )
+        normalizeImageUrl(metaOg)?.let { return it }
+
+        // 4. General fallback to first Amazon product media URL (/images/I/)
+        val mediaMatches = Regex(
+            """((?:https?:)?//(?:m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|ecx\.images-amazon\.com)/images/I/[^"'\s\\<>]+?\.(?:jpg|jpeg|png|webp))""",
+            RegexOption.IGNORE_CASE,
+        ).findAll(html)
+        for (m in mediaMatches) {
+            normalizeImageUrl(m.groupValues[1])?.let { return it }
+        }
+
+        return null
+    }
+
+    private fun extractImageFromImgTag(imgTag: String): String? {
+        // Prefer high-res & lazy-load attributes before falling back to src
+        val singleAttrNames = listOf("data-old-hires", "data-src", "data-image-src", "src")
+        for (attr in singleAttrNames) {
+            val regex = Regex("""\b${Regex.escape(attr)}\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
+            val match = regex.find(imgTag)
+            val raw = match?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: match?.groupValues?.getOrNull(2)?.takeIf { it.isNotBlank() }
+            normalizeImageUrl(raw)?.let { return it }
+        }
+
+        // Parse srcset / data-srcset (pick the highest-resolution candidate, or first valid candidate)
+        for (attr in listOf("srcset", "data-srcset")) {
+            val regex = Regex("""\b${Regex.escape(attr)}\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
+            val match = regex.find(imgTag)
+            val rawSet = match?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: match?.groupValues?.getOrNull(2)?.takeIf { it.isNotBlank() }
+                ?: continue
+            val candidates = rawSet.split(",")
+                .mapNotNull { entry ->
+                    val token = entry.trim().split(Regex("""\s+""")).firstOrNull()
+                    normalizeImageUrl(token)
+                }
+            if (candidates.isNotEmpty()) {
+                return candidates.last()
+            }
+        }
+
+        // Parse data-a-dynamic-image JSON map (contains {"https://...":[w,h], ...})
+        val dynMatch = Regex("""\bdata-a-dynamic-image\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
+            .find(imgTag)
+        val dynRaw = dynMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+            ?: dynMatch?.groupValues?.getOrNull(2)?.takeIf { it.isNotBlank() }
+        if (!dynRaw.isNullOrBlank()) {
+            val unescaped = dynRaw.replace("&quot;", "\"").replace("&amp;", "&")
+            val firstDynUrl = Regex("""((?:https?:)?//[^"'\s]+\.(?:jpg|jpeg|png|webp)[^"'\s]*)""", RegexOption.IGNORE_CASE)
+                .find(unescaped)
+                ?.groupValues
+                ?.getOrNull(1)
+            normalizeImageUrl(firstDynUrl)?.let { return it }
+        }
+
+        return null
     }
 
     private fun extractFirstGroup(input: String, patterns: List<Regex>): String? {

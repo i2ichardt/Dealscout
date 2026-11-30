@@ -37,17 +37,24 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.local.PriceSnapshotEntity
 import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
@@ -222,19 +229,28 @@ fun DealProductCard(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.Top,
             ) {
+                var showImageFallback by remember(imageUrl) { mutableStateOf(imageUrl.isNullOrBlank()) }
                 Box(
                     modifier = Modifier
                         .size(76.dp)
                         .clip(MaterialTheme.shapes.small)
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .background(
+                            if (!showImageFallback) Color.White else MaterialTheme.colorScheme.surfaceVariant,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (!imageUrl.isNullOrBlank()) {
+                    if (!imageUrl.isNullOrBlank() && !showImageFallback) {
                         AsyncImage(
-                            model = imageUrl,
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(imageUrl)
+                                .crossfade(true)
+                                .build(),
                             contentDescription = title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(76.dp),
+                            contentScale = ContentScale.Fit,
+                            onError = { showImageFallback = true },
+                            modifier = Modifier
+                                .size(76.dp)
+                                .padding(3.dp),
                         )
                     } else {
                         Icon(
@@ -249,7 +265,7 @@ fun DealProductCard(
                 Column(modifier = Modifier.weight(1f)) {
                     VerificationBadge(
                         status = analysis.status,
-                        discountPercent = maxOf(analysis.genuineDiscountPercent, analysis.claimedDiscountPercent),
+                        discountPercent = analysis.displayDiscountPercent,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -287,11 +303,7 @@ fun DealProductCard(
                     }
                 }
 
-                val displayDiscountPct = if (analysis.genuineDiscountPercent > 0) {
-                    analysis.genuineDiscountPercent
-                } else {
-                    analysis.claimedDiscountPercent
-                }
+                val displayDiscountPct = analysis.displayDiscountPercent
                 if (displayDiscountPct > 0) {
                     Column(
                         horizontalAlignment = Alignment.End,

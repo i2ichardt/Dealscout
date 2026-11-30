@@ -121,22 +121,32 @@ fun DashboardScreen(
                 entry.item.categoryQuery.equals(selectedCategory, ignoreCase = true)
             val matchesAiVerified = !onlyAiVerified || entry.analysis.isVerifiedByAi
             matchesStatus && matchesCat && matchesAiVerified
-        }
+        }.sortedWith(
+            compareByDescending<TrackedItemWithHistory> { it.analysis.displayDiscountPercent }
+                .thenByDescending { it.analysis.claimedDiscountPercent }
+                .thenByDescending { it.item.lastCheckedAtMs },
+        )
     }
 
-    // Group separated by categories configured in Settings (plus any custom tracked items)
+    // Group separated by categories configured in Settings, ordered by biggest % off first
     val groupedByCategory = remember(filteredItems, watchedQueries) {
-        val orderedLabels = watchedQueries.filter { it.isActive }.map { it.label }
         val grouped = filteredItems.groupBy { it.item.categoryQuery.ifBlank { "Custom Tracked" } }
-        val orderedKeys = buildList {
-            orderedLabels.forEach { label ->
-                if (grouped.containsKey(label)) add(label)
-            }
-            grouped.keys.forEach { key ->
-                if (none { it.equals(key, ignoreCase = true) }) add(key)
-            }
+        val settingsOrder = watchedQueries.filter { it.isActive }.map { it.label }
+        val orderedKeys = grouped.keys.sortedWith(
+            compareByDescending<String> { key ->
+                grouped[key]?.maxOfOrNull { it.analysis.displayDiscountPercent } ?: 0
+            }.thenBy { key ->
+                val idx = settingsOrder.indexOfFirst { it.equals(key, ignoreCase = true) }
+                if (idx >= 0) idx else Int.MAX_VALUE
+            },
+        )
+        orderedKeys.map { key ->
+            key to grouped[key].orEmpty().sortedWith(
+                compareByDescending<TrackedItemWithHistory> { it.analysis.displayDiscountPercent }
+                    .thenByDescending { it.analysis.claimedDiscountPercent }
+                    .thenByDescending { it.item.lastCheckedAtMs },
+            )
         }
-        orderedKeys.map { key -> key to grouped[key].orEmpty() }
     }
 
     val availableCategoryLabels = remember(trackedItems, watchedQueries) {

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,16 +35,23 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.remote.AmazonProductListing
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.domain.DiscountVerifier
@@ -183,15 +192,39 @@ fun MonitoredItemsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (!listing.imageUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = listing.imageUrl,
-                                    contentDescription = listing.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(MaterialTheme.shapes.small),
-                                )
+                            var showThumbFallback by remember(listing.imageUrl) {
+                                mutableStateOf(listing.imageUrl.isNullOrBlank())
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .background(
+                                        if (!showThumbFallback) Color.White else MaterialTheme.colorScheme.surfaceVariant,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (!listing.imageUrl.isNullOrBlank() && !showThumbFallback) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(LocalContext.current)
+                                            .data(listing.imageUrl)
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = listing.title,
+                                        contentScale = ContentScale.Fit,
+                                        onError = { showThumbFallback = true },
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .padding(2.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.ShowChart,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
