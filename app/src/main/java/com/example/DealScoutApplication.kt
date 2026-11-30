@@ -21,7 +21,7 @@ class AppContainer(application: Application) {
     val database = DealScoutDatabase.getInstance(application)
     val settingsRepository = SettingsRepository(application)
     val amazonService = AmazonDirectService(sharedHttpClient)
-    val googleAiFetcher = GoogleAiModeWebViewFetcher(application)
+    val googleAiFetcher = GoogleAiModeWebViewFetcher()
     val notificationHelper = NotificationHelper(application)
     val dealRepository = DealRepository(
         dao = database.dealScoutDao(),
@@ -55,7 +55,7 @@ class DealScoutApplication : Application(), ImageLoaderFactory {
             .addInterceptor { chain ->
                 val request = chain.request().newBuilder()
                     .header("User-Agent", AmazonDirectService.MOBILE_USER_AGENT)
-                    .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    .header("Accept", "image/jpeg,image/png,image/webp,*/*;q=0.8")
                     .header("Referer", "https://www.amazon.com/")
                     .build()
                 chain.proceed(request)

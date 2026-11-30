@@ -52,10 +52,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.PriceSnapshotEntity
+import com.example.data.remote.AmazonDirectService
 import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
 import com.example.domain.VerifiedDealAnalysis
@@ -229,38 +231,12 @@ fun DealProductCard(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                var showImageFallback by remember(imageUrl) { mutableStateOf(imageUrl.isNullOrBlank()) }
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(MaterialTheme.shapes.small)
-                        .background(
-                            if (!showImageFallback) Color.White else MaterialTheme.colorScheme.surfaceVariant,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (!imageUrl.isNullOrBlank() && !showImageFallback) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(imageUrl)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = title,
-                            contentScale = ContentScale.Fit,
-                            onError = { showImageFallback = true },
-                            modifier = Modifier
-                                .size(76.dp)
-                                .padding(3.dp),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.ShowChart,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                }
+                AmazonProductThumbnail(
+                    asin = asin,
+                    imageUrl = imageUrl,
+                    contentDescription = title,
+                    size = 76.dp,
+                )
 
                 Column(modifier = Modifier.weight(1f)) {
                     VerificationBadge(
@@ -474,6 +450,71 @@ fun DealProductCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun AmazonProductThumbnail(
+    asin: String,
+    imageUrl: String?,
+    contentDescription: String,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val primaryUrl = remember(asin, imageUrl) {
+        AmazonDirectService.normalizeImageUrl(imageUrl)
+            ?: AmazonDirectService.asinFallbackImageUrl(asin)
+    }
+    val fallbackAsinUrl = remember(asin) {
+        AmazonDirectService.asinFallbackImageUrl(asin)
+    }
+    var activeUrl by remember(primaryUrl) { mutableStateOf(primaryUrl) }
+    var showImageFallback by remember(primaryUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
+
+    fun handleInvalidOrFailedLoad() {
+        if (fallbackAsinUrl != null && activeUrl != fallbackAsinUrl) {
+            activeUrl = fallbackAsinUrl
+        } else {
+            showImageFallback = true
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(MaterialTheme.shapes.small)
+            .background(
+                if (!showImageFallback) Color.White else MaterialTheme.colorScheme.surfaceVariant,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!activeUrl.isNullOrBlank() && !showImageFallback) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(activeUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                onSuccess = { state ->
+                    val drawable = state.result.drawable
+                    if (drawable.intrinsicWidth in 1..2 && drawable.intrinsicHeight in 1..2) {
+                        handleInvalidOrFailedLoad()
+                    }
+                },
+                onError = { handleInvalidOrFailedLoad() },
+                modifier = Modifier
+                    .size(size)
+                    .padding(3.dp),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Filled.ShowChart,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(size * 0.38f),
+            )
         }
     }
 }

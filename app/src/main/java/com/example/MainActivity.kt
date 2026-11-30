@@ -64,6 +64,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.domain.AmazonAppNavigator
 import com.example.ui.DealScoutViewModel
 import com.example.ui.components.AmazonCaptchaWebViewDialog
+import com.example.ui.components.GoogleAiBackgroundHost
 import com.example.ui.components.GoogleAiModeWebViewDialog
 import com.example.ui.components.ItemTrendBottomSheet
 import com.example.ui.components.TrackAsinDialog
@@ -205,6 +206,8 @@ fun DealScoutApp() {
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
+
+        GoogleAiBackgroundHost(fetcher = app.container.googleAiFetcher)
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,

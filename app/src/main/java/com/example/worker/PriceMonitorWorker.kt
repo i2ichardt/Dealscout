@@ -32,7 +32,11 @@ class PriceMonitorWorker(
         private const val PERIODIC_WORK_NAME = "deal_scout_periodic_amazon_scan"
         private const val IMMEDIATE_WORK_NAME = "deal_scout_immediate_amazon_scan"
 
-        fun schedulePeriodic(context: Context, intervalHours: Int) {
+        fun schedulePeriodic(
+            context: Context,
+            intervalHours: Int,
+            replaceExisting: Boolean = false,
+        ) {
             val safeHours = intervalHours.coerceIn(1, 24).toLong()
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -44,7 +48,7 @@ class PriceMonitorWorker(
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 PERIODIC_WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
+                if (replaceExisting) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
                 request,
             )
         }

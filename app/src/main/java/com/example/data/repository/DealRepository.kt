@@ -18,6 +18,7 @@ import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
 import com.example.domain.VerifiedDealAnalysis
 import com.example.worker.NotificationHelper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlin.math.roundToInt
@@ -69,8 +70,13 @@ class DealRepository(
                 aiLowCents = item.aiLowPriceCents,
                 aiHighCents = item.aiHighPriceCents,
             )
+                val resolvedItem = if (AmazonDirectService.normalizeImageUrl(item.imageUrl) != null) {
+                    item.copy(imageUrl = AmazonDirectService.normalizeImageUrl(item.imageUrl))
+                } else {
+                    item.copy(imageUrl = AmazonDirectService.asinFallbackImageUrl(item.asin))
+                }
                 TrackedItemWithHistory(
-                    item = item,
+                    item = resolvedItem,
                     snapshots = snaps,
                     analysis = analysis,
                 )
@@ -108,7 +114,8 @@ class DealRepository(
             title = detailed.title,
             imageUrl = AmazonDirectService.normalizeImageUrl(detailed.imageUrl)
                 ?: AmazonDirectService.normalizeImageUrl(listing.imageUrl)
-                ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl),
+                ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl)
+                ?: AmazonDirectService.asinFallbackImageUrl(detailed.asin),
             categoryQuery = existing?.categoryQuery ?: "Monitored Items",
             currentPriceCents = detailed.currentPriceCents,
             listPriceCents = detailed.listPriceCents ?: existing?.listPriceCents,
@@ -158,9 +165,11 @@ class DealRepository(
         val unverified = dao.getTrackedItemsOnce().filter { it.aiLastFetchedAtMs == null }
         var verifiedCount = 0
         var alertsTriggered = 0
+        var rendererFailures = 0
         val now = System.currentTimeMillis()
 
         for (item in unverified.take(15)) {
+            if (rendererFailures >= 2) break
             when (val outcome = googleAiFetcher.fetchPriceHistory(item.asin, item.title, item.currentPriceCents)) {
                 is GoogleAiFetchOutcome.InteractiveAuthRequired -> {
                     return ScanSummary(
@@ -170,8 +179,11 @@ class DealRepository(
                         aiAuthAsin = item.asin,
                     )
                 }
-                is GoogleAiFetchOutcome.Error -> Unit
+                is GoogleAiFetchOutcome.Error -> {
+                    if (outcome.isRendererFailure) rendererFailures++
+                }
                 is GoogleAiFetchOutcome.Success -> {
+                    rendererFailures = 0
                     verifiedCount++
                     val r = outcome.result
                     val updated = item.copy(
@@ -187,11 +199,17 @@ class DealRepository(
                     }
                 }
             }
+            delay(350L)
         }
         return ScanSummary(
             scannedItems = verifiedCount,
             scannedQueries = 0,
             alertsTriggered = alertsTriggered,
+            errorMessage = if (rendererFailures >= 2) {
+                "Background WebView reset repeatedly; tap an item to open Google AI Mode directly."
+            } else {
+                null
+            },
         )
     }
 
@@ -234,7 +252,8 @@ class DealRepository(
                     asin = asin,
                     title = listing.title,
                     imageUrl = AmazonDirectService.normalizeImageUrl(listing.imageUrl)
-                        ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl),
+                        ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl)
+                        ?: AmazonDirectService.asinFallbackImageUrl(asin),
                     categoryQuery = existing?.categoryQuery ?: "Monitored Items",
                     currentPriceCents = listing.currentPriceCents,
                     listPriceCents = listing.listPriceCents,
@@ -331,6 +350,7 @@ class DealRepository(
         var scannedItems = 0
         var scannedQueries = 0
         var alertsTriggered = 0
+        var rendererFailures = 0
         val now = System.currentTimeMillis()
         val aiRefreshWindowMs = 12 * 60 * 60 * 1000L
 
@@ -344,6 +364,7 @@ class DealRepository(
                     scannedItems++
                     val listing = res.data
                     val needsAiRefresh = shouldVerify &&
+                        rendererFailures < 2 &&
                         (item.aiLastFetchedAtMs == null || (now - item.aiLastFetchedAtMs) > aiRefreshWindowMs)
                     val aiOutcome = if (needsAiRefresh) {
                         googleAiFetcher.fetchPriceHistory(item.asin, listing.title, listing.currentPriceCents)
@@ -356,12 +377,18 @@ class DealRepository(
                             aiAuthAsin = item.asin,
                         )
                     }
+                    if (aiOutcome is GoogleAiFetchOutcome.Error && aiOutcome.isRendererFailure) {
+                        rendererFailures++
+                    } else if (aiOutcome is GoogleAiFetchOutcome.Success) {
+                        rendererFailures = 0
+                    }
                     val aiResult = (aiOutcome as? GoogleAiFetchOutcome.Success)?.result
 
                     val updated = item.copy(
                         title = listing.title,
                         imageUrl = AmazonDirectService.normalizeImageUrl(listing.imageUrl)
-                            ?: AmazonDirectService.normalizeImageUrl(item.imageUrl),
+                            ?: AmazonDirectService.normalizeImageUrl(item.imageUrl)
+                            ?: AmazonDirectService.asinFallbackImageUrl(item.asin),
                         currentPriceCents = listing.currentPriceCents,
                         listPriceCents = listing.listPriceCents ?: item.listPriceCents,
                         aiAvgPriceCents = aiResult?.averagePriceCents ?: item.aiAvgPriceCents,
@@ -432,6 +459,7 @@ class DealRepository(
                         )
 
                         val needsAiRefresh = shouldVerify &&
+                            rendererFailures < 2 &&
                             (existing?.aiLastFetchedAtMs == null || (now - existing.aiLastFetchedAtMs) > aiRefreshWindowMs)
                         val aiOutcome = if (needsAiRefresh) {
                             googleAiFetcher.fetchPriceHistory(
@@ -448,6 +476,11 @@ class DealRepository(
                                 alertsTriggered = alertsTriggered,
                                 aiAuthAsin = candidate.asin,
                             )
+                        }
+                        if (aiOutcome is GoogleAiFetchOutcome.Error && aiOutcome.isRendererFailure) {
+                            rendererFailures++
+                        } else if (aiOutcome is GoogleAiFetchOutcome.Success) {
+                            rendererFailures = 0
                         }
                         val aiResult = (aiOutcome as? GoogleAiFetchOutcome.Success)?.result
 
@@ -477,7 +510,8 @@ class DealRepository(
                                 asin = candidate.asin,
                                 title = candidate.title,
                                 imageUrl = AmazonDirectService.normalizeImageUrl(candidate.imageUrl)
-                                    ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl),
+                                    ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl)
+                                    ?: AmazonDirectService.asinFallbackImageUrl(candidate.asin),
                                 categoryQuery = wq.label,
                                 currentPriceCents = candidate.currentPriceCents,
                                 listPriceCents = candidate.listPriceCents ?: existing?.listPriceCents,
@@ -555,7 +589,8 @@ class DealRepository(
             AlertEventEntity(
                 asin = item.asin,
                 title = item.title,
-                imageUrl = item.imageUrl,
+                imageUrl = AmazonDirectService.normalizeImageUrl(item.imageUrl)
+                    ?: AmazonDirectService.asinFallbackImageUrl(item.asin),
                 currentPriceCents = item.currentPriceCents,
                 historicalAvgCents = histAvg,
                 genuineDiscountPercent = analysis.genuineDiscountPercent,

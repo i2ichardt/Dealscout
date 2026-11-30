@@ -1,16 +1,22 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -25,21 +31,30 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.remote.GoogleAiFetchOutcome
 import com.example.data.remote.GoogleAiModeParser
 import com.example.data.remote.GoogleAiModeSearchResult
+import com.example.data.remote.GoogleAiModeWebViewFetcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONTokener
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -137,6 +152,10 @@ fun GoogleAiModeWebViewDialog(
                         factory = { ctx ->
                             CookieManager.getInstance().setAcceptCookie(true)
                             WebView(ctx).apply {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                                    settings.safeBrowsingEnabled = false
+                                }
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 webViewClient = object : WebViewClient() {
@@ -145,9 +164,32 @@ fun GoogleAiModeWebViewDialog(
                                         CookieManager.getInstance().flush()
                                         pageLoaded = true
                                     }
+
+                                    override fun onRenderProcessGone(
+                                        view: WebView?,
+                                        detail: RenderProcessGoneDetail?,
+                                    ): Boolean {
+                                        statusText = "WebView reset — close and tap Open WebView to retry."
+                                        webViewRef = null
+                                        runCatching {
+                                            view?.stopLoading()
+                                            (view?.parent as? ViewGroup)?.removeView(view)
+                                            view?.destroy()
+                                        }
+                                        return true
+                                    }
                                 }
                                 loadUrl(searchUrl)
                                 webViewRef = this
+                            }
+                        },
+                        onRelease = { wv ->
+                            if (webViewRef === wv) webViewRef = null
+                            runCatching {
+                                wv.stopLoading()
+                                (wv.parent as? ViewGroup)?.removeView(wv)
+                                wv.removeAllViews()
+                                wv.destroy()
                             }
                         },
                         modifier = Modifier
@@ -169,9 +211,9 @@ fun GoogleAiModeWebViewDialog(
                         }
                         Button(
                             onClick = { inspectDomText() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("ai_mode_extract_button"),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_mode_extract_button"),
                         ) {
                             if (!pageLoaded) {
                                 CircularProgressIndicator(
@@ -188,4 +230,157 @@ fun GoogleAiModeWebViewDialog(
             }
         }
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun GoogleAiBackgroundHost(
+    fetcher: GoogleAiModeWebViewFetcher,
+    modifier: Modifier = Modifier,
+) {
+    val activeRequest by fetcher.activeRequest.collectAsStateWithLifecycle()
+    val currentRequestState by rememberUpdatedState(activeRequest)
+    var hasStartedOnce by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var pageFinishedRequestId by remember { mutableLongStateOf(-1L) }
+    var lastLoadedUrl by remember { mutableStateOf("") }
+
+    DisposableEffect(fetcher) {
+        fetcher.isHostAttached = true
+        onDispose {
+            fetcher.isHostAttached = false
+            currentRequestState?.deferred?.complete(
+                GoogleAiFetchOutcome.Error("App closed during AI verification."),
+            )
+        }
+    }
+
+    LaunchedEffect(activeRequest?.id) {
+        val req = activeRequest
+        if (req != null) {
+            hasStartedOnce = true
+        } else {
+            runCatching { webViewRef?.stopLoading() }
+        }
+    }
+
+    LaunchedEffect(activeRequest?.id, webViewRef) {
+        val req = activeRequest ?: return@LaunchedEffect
+        val wv = webViewRef ?: return@LaunchedEffect
+
+        pageFinishedRequestId = -1L
+        lastLoadedUrl = req.url
+        wv.loadUrl(req.url)
+
+        var elapsed = 0L
+        val pollMs = 1200L
+        while (elapsed < 22_000L && !req.deferred.isCompleted) {
+            if (lastLoadedUrl.contains("accounts.google.com", ignoreCase = true) ||
+                lastLoadedUrl.contains("google.com/sorry", ignoreCase = true)
+            ) {
+                req.deferred.complete(GoogleAiFetchOutcome.InteractiveAuthRequired(req.url))
+                break
+            }
+
+            if (pageFinishedRequestId == req.id || elapsed >= 3500L) {
+                val domText = evaluateDomTextSafe(wv)
+                if (domText.contains("unusual traffic", ignoreCase = true) ||
+                    domText.contains("verify you are human", ignoreCase = true)
+                ) {
+                    req.deferred.complete(GoogleAiFetchOutcome.InteractiveAuthRequired(req.url))
+                    break
+                }
+                val parsed = GoogleAiModeParser.parseFromPageText(domText, req.asin)
+                if (parsed != null) {
+                    req.deferred.complete(GoogleAiFetchOutcome.Success(parsed))
+                    break
+                }
+            }
+            delay(pollMs)
+            elapsed += pollMs
+        }
+    }
+
+    if (hasStartedOnce) {
+        Box(
+            modifier = modifier
+                .size(1.dp)
+                .clipToBounds(),
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    WebView(ctx).apply {
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        isClickable = false
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                        }
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                if (!url.isNullOrBlank()) lastLoadedUrl = url
+                                CookieManager.getInstance().flush()
+                                currentRequestState?.let { pageFinishedRequestId = it.id }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?,
+                            ): Boolean {
+                                currentRequestState?.deferred?.complete(
+                                    GoogleAiFetchOutcome.Error(
+                                        message = "WebView renderer reset while checking AI Search.",
+                                        isRendererFailure = true,
+                                    ),
+                                )
+                                webViewRef = null
+                                hasStartedOnce = false
+                                runCatching {
+                                    view?.stopLoading()
+                                    (view?.parent as? ViewGroup)?.removeView(view)
+                                    view?.destroy()
+                                }
+                                return true
+                            }
+                        }
+                        webViewRef = this
+                    }
+                },
+                onRelease = { wv ->
+                    if (webViewRef === wv) webViewRef = null
+                    runCatching {
+                        wv.stopLoading()
+                        (wv.parent as? ViewGroup)?.removeView(wv)
+                        wv.removeAllViews()
+                        wv.destroy()
+                    }
+                },
+                modifier = Modifier.requiredSize(360.dp, 640.dp),
+            )
+        }
+    }
+}
+
+private suspend fun evaluateDomTextSafe(webView: WebView): String {
+    return withTimeoutOrNull(2500L) {
+        suspendCancellableCoroutine { cont ->
+            try {
+                webView.evaluateJavascript("(function(){ return document.body ? document.body.innerText : ''; })()") { raw ->
+                    val plain = if (!raw.isNullOrBlank() && raw != "null") {
+                        runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty()
+                    } else {
+                        ""
+                    }
+                    if (cont.isActive) cont.resumeWith(Result.success(plain))
+                }
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resumeWith(Result.success(""))
+            }
+        }
+    }.orEmpty()
 }

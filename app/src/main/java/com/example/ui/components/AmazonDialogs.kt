@@ -1,7 +1,10 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.os.Build
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
@@ -473,6 +476,10 @@ fun AmazonCaptchaWebViewDialog(
                         factory = { ctx ->
                             CookieManager.getInstance().setAcceptCookie(true)
                             WebView(ctx).apply {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                                    settings.safeBrowsingEnabled = false
+                                }
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 webViewClient = object : WebViewClient() {
@@ -480,8 +487,28 @@ fun AmazonCaptchaWebViewDialog(
                                         super.onPageFinished(view, pageUrl)
                                         CookieManager.getInstance().flush()
                                     }
+
+                                    override fun onRenderProcessGone(
+                                        view: WebView?,
+                                        detail: RenderProcessGoneDetail?,
+                                    ): Boolean {
+                                        runCatching {
+                                            view?.stopLoading()
+                                            (view?.parent as? ViewGroup)?.removeView(view)
+                                            view?.destroy()
+                                        }
+                                        return true
+                                    }
                                 }
                                 loadUrl(url)
+                            }
+                        },
+                        onRelease = { wv ->
+                            runCatching {
+                                wv.stopLoading()
+                                (wv.parent as? ViewGroup)?.removeView(wv)
+                                wv.removeAllViews()
+                                wv.destroy()
                             }
                         },
                         modifier = Modifier

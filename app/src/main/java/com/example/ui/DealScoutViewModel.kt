@@ -165,6 +165,8 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                         "Complete Google AI Mode verification to continue."
                     } else if (summary.scannedItems > 0) {
                         "AI Search verified ${summary.scannedItems} item(s) in background."
+                    } else if (!summary.errorMessage.isNullOrBlank()) {
+                        summary.errorMessage
                     } else {
                         it.statusMessage
                     },
@@ -330,7 +332,7 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     fun setCheckIntervalHours(hours: Int) {
         viewModelScope.launch {
             settingsRepo.setCheckIntervalHours(hours)
-            PriceMonitorWorker.schedulePeriodic(app, hours)
+            PriceMonitorWorker.schedulePeriodic(app, hours, replaceExisting = true)
         }
     }
 

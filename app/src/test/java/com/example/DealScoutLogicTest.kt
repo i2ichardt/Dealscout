@@ -214,4 +214,69 @@ class DealScoutLogicTest {
         assertEquals(50, sorted.first().displayDiscountPercent)
         assertEquals(20, sorted.last().displayDiscountPercent)
     }
+
+    @Test
+    fun `amazon search and product parsers handle picture srcset W-prefix sprites and ASIN CDN fallback`() {
+        val sampleHtml = """
+            <div data-asin="B00U26V4VQ" data-component-type="s-search-result">
+                <h2><a href="/dp/B00U26V4VQ"><span>Catan With Picture Tag</span></a></h2>
+                <img src="https://m.media-amazon.com/images/S/sash/badge.png" />
+                <picture>
+                    <source srcset="https://m.media-amazon.com/images/W/MEDIAX_792452/images/I/81catan._AC_UL320_.jpg 1x, https://m.media-amazon.com/images/W/MEDIAX_792452/images/I/81catan._AC_UL640_.jpg 2x" />
+                    <img src="https://m.media-amazon.com/images/G/01/transparent-pixel.gif" />
+                </picture>
+                <span class="a-price"><span class="a-offscreen">$29.97</span></span>
+            </div>
+            <div data-asin="B07YQ641NQ" data-index="1">
+                <h2><a href="/dp/B07YQ641NQ"><span>Wingspan Card Missing Image Tag</span></a></h2>
+                <span class="a-price"><span class="a-offscreen">$38.50</span></span>
+            </div>
+        """.trimIndent()
+
+        val service = AmazonDirectService()
+        val parsed = service.parseSearchHtml(sampleHtml, "boardgames")
+        assertEquals(2, parsed.size)
+        assertEquals("https://m.media-amazon.com/images/W/MEDIAX_792452/images/I/81catan._AC_UL640_.jpg", parsed[0].imageUrl)
+        assertEquals("https://m.media-amazon.com/images/P/B07YQ641NQ.01._SCLZZZZZZZ_.jpg", parsed[1].imageUrl)
+
+        val productMissingImgHtml = """
+            <html>
+                <span id="productTitle">Terraforming Mars</span>
+                <span class="a-price priceToPay"><span class="a-offscreen">$42.00</span></span>
+            </html>
+        """.trimIndent()
+        val productParsed = service.parseProductHtml(productMissingImgHtml, "B01GSYA4K2", "Board Games")
+        assertNotNull(productParsed)
+        assertEquals("https://m.media-amazon.com/images/P/B01GSYA4K2.01._SCLZZZZZZZ_.jpg", productParsed!!.imageUrl)
+    }
+
+    @Test
+    fun `amazon ASIN fallback URLs retrieve valid JPEG product images over HTTP`() {
+        val asins = listOf("B00U26V4VQ", "B07YQ641NQ", "B08N5WRWNW")
+        val client = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+
+        for (asin in asins) {
+            val imageUrl = AmazonDirectService.asinFallbackImageUrl(asin)
+            assertNotNull(imageUrl)
+            val request = okhttp3.Request.Builder()
+                .url(imageUrl!!)
+                .header("User-Agent", AmazonDirectService.MOBILE_USER_AGENT)
+                .header("Accept", "image/jpeg,image/png,image/webp,*/*;q=0.8")
+                .header("Referer", "https://www.amazon.com/")
+                .build()
+            client.newCall(request).execute().use { resp ->
+                assertEquals("Expected HTTP 200 for $asin", 200, resp.code)
+                val contentType = resp.header("Content-Type").orEmpty()
+                assertTrue("Expected JPEG content type for $asin, got $contentType", contentType.contains("image/jpeg"))
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                assertTrue("Expected non-trivial product image for $asin, got ${bytes.size} bytes", bytes.size > 1000)
+                assertEquals(0xFF.toByte(), bytes[0])
+                assertEquals(0xD8.toByte(), bytes[1])
+            }
+        }
+    }
 }
