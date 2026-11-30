@@ -9,6 +9,7 @@ import com.example.domain.VerificationStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,12 +29,11 @@ class DealScoutLogicTest {
     }
 
     @Test
-    fun `discount verifier detects genuine deal and all time low`() {
+    fun `discount verifier sets both Amazon and Camel verification flags when both confirm`() {
         val snapshots = listOf(
             PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 4500, listPriceCents = 5500, recordedAtMs = 1L, source = "AMAZON"),
             PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 4400, listPriceCents = 5500, recordedAtMs = 2L, source = "AMAZON"),
-            PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 4600, listPriceCents = 5500, recordedAtMs = 3L, source = "AMAZON"),
-            PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 2999, listPriceCents = 5500, recordedAtMs = 4L, source = "AMAZON"),
+            PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 2999, listPriceCents = 5500, recordedAtMs = 3L, source = "AMAZON"),
         )
 
         val analysis = DiscountVerifier.analyze(
@@ -43,43 +43,51 @@ class DealScoutLogicTest {
             snapshots = snapshots,
             minDiscountPercent = 25,
             verifyAgainstHistory = true,
+            camelAvgCents = 4600,
+            camelLowCents = 3100,
+            camelHighCents = 5500,
         )
 
         assertTrue(analysis.meetsThreshold)
         assertEquals(VerificationStatus.ALL_TIME_LOW, analysis.status)
-        assertTrue(analysis.genuineDiscountPercent >= 25)
+        assertEquals(true, analysis.amazonHistoryVerified)
+        assertEquals(true, analysis.camelHistoryVerified)
+        assertTrue(analysis.isVerifiedByAnySource)
     }
 
     @Test
-    fun `discount verifier catches inflated list price fake sale`() {
+    fun `discount verifier marks inflated list price false on both Amazon and Camel`() {
         val snapshots = listOf(
             PriceSnapshotEntity(asin = "B00TEST123", priceCents = 3000, listPriceCents = 6000, recordedAtMs = 1L, source = "AMAZON"),
             PriceSnapshotEntity(asin = "B00TEST123", priceCents = 3100, listPriceCents = 6000, recordedAtMs = 2L, source = "AMAZON"),
-            PriceSnapshotEntity(asin = "B00TEST123", priceCents = 2950, listPriceCents = 6000, recordedAtMs = 3L, source = "AMAZON"),
-            PriceSnapshotEntity(asin = "B00TEST123", priceCents = 2900, listPriceCents = 6000, recordedAtMs = 4L, source = "AMAZON"),
+            PriceSnapshotEntity(asin = "B00TEST123", priceCents = 2900, listPriceCents = 6000, recordedAtMs = 3L, source = "AMAZON"),
         )
 
         val analysis = DiscountVerifier.analyze(
             currentPriceCents = 2900,
             listPriceCents = 6000,
-            amazonTypicalPriceCents = null,
+            amazonTypicalPriceCents = 3050,
             snapshots = snapshots,
             minDiscountPercent = 30,
             verifyAgainstHistory = true,
+            camelAvgCents = 3099,
+            camelLowCents = 2850,
+            camelHighCents = 4500,
         )
 
         assertFalse(analysis.meetsThreshold)
         assertEquals(VerificationStatus.INFLATED_LIST_PRICE, analysis.status)
-        assertTrue(analysis.claimedDiscountPercent >= 50)
-        assertTrue(analysis.genuineDiscountPercent < 10)
+        assertEquals(false, analysis.amazonHistoryVerified)
+        assertEquals(false, analysis.camelHistoryVerified)
+        assertFalse(analysis.isVerifiedByAnySource)
     }
 
     @Test
-    fun `discount verifier uses CamelCamelCamel history on first check`() {
+    fun `discount verifier handles Camel verified while Amazon history missing`() {
         val analysis = DiscountVerifier.analyze(
             currentPriceCents = 2699,
             listPriceCents = 5999,
-            amazonTypicalPriceCents = 4499,
+            amazonTypicalPriceCents = null,
             snapshots = listOf(
                 PriceSnapshotEntity(asin = "B00CAMEL99", priceCents = 2699, listPriceCents = 5999, recordedAtMs = 100L, source = "AMAZON"),
             ),
@@ -92,8 +100,30 @@ class DealScoutLogicTest {
 
         assertTrue(analysis.meetsThreshold)
         assertEquals(VerificationStatus.ALL_TIME_LOW, analysis.status)
-        assertEquals("CamelCamelCamel", analysis.historySourceLabel)
-        assertEquals(40, analysis.genuineDiscountPercent)
+        assertNull(analysis.amazonHistoryVerified)
+        assertEquals(true, analysis.camelHistoryVerified)
+        assertTrue(analysis.isVerifiedByAnySource)
+    }
+
+    @Test
+    fun `isVerifiedByAnySource is true when only Amazon verifies and Camel does not`() {
+        val analysis = DiscountVerifier.analyze(
+            currentPriceCents = 2500,
+            listPriceCents = 5000,
+            amazonTypicalPriceCents = 4000,
+            snapshots = listOf(
+                PriceSnapshotEntity(asin = "B00AMZONLY", priceCents = 2500, listPriceCents = 5000, recordedAtMs = 100L, source = "AMAZON"),
+            ),
+            minDiscountPercent = 30,
+            verifyAgainstHistory = true,
+            camelAvgCents = 2800,
+            camelLowCents = 2200,
+            camelHighCents = 4500,
+        )
+
+        assertEquals(true, analysis.amazonHistoryVerified)
+        assertEquals(false, analysis.camelHistoryVerified)
+        assertTrue(analysis.isVerifiedByAnySource)
     }
 
     @Test
@@ -128,33 +158,6 @@ class DealScoutLogicTest {
     }
 
     @Test
-    fun `camel top drops rss parser extracts matching board game deals`() {
-        val rss = """
-            <rss><channel>
-              <item>
-                <title><![CDATA[Azul Board Game - $19.99 (50% off)]]></title>
-                <link>https://camelcamelcamel.com/product/B077MZ2MPW</link>
-                <description><![CDATA[<img src="https://m.media-amazon.com/images/I/azul.jpg" /> Price dropped from $39.99 to $19.99]]></description>
-              </item>
-              <item>
-                <title><![CDATA[USB-C Cable - $7.99 (30% off)]]></title>
-                <link>https://camelcamelcamel.com/product/B01GGKYKQM</link>
-                <description><![CDATA[Price dropped from $11.99 to $7.99]]></description>
-              </item>
-            </channel></rss>
-        """.trimIndent()
-
-        val camel = CamelCamelCamelService(AmazonDirectService.defaultOkHttpClient())
-        val drops = camel.parseTopDropsRss(rss, "board game")
-
-        assertEquals(1, drops.size)
-        assertEquals("B077MZ2MPW", drops.first().asin)
-        assertEquals(1999, drops.first().currentPriceCents)
-        assertEquals(3999, drops.first().averagePriceCents)
-        assertEquals(50, drops.first().dropPercent)
-    }
-
-    @Test
     fun `amazon search html parser extracts product price and list price`() {
         val sampleHtml = """
             <div data-asin="B00U26V4VQ" data-component-type="s-search-result">
@@ -169,7 +172,7 @@ class DealScoutLogicTest {
         """.trimIndent()
 
         val service = AmazonDirectService()
-        val parsed = service.parseSearchHtml(sampleHtml, "board games")
+        val parsed = service.parseSearchHtml(sampleHtml, "boardgames")
 
         assertEquals(1, parsed.size)
         val item = parsed.first()

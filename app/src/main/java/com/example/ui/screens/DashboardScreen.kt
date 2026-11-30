@@ -20,20 +20,25 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.UserSettings
+import com.example.data.local.WatchedQueryEntity
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.domain.VerificationStatus
 import com.example.ui.DashboardActionState
@@ -62,7 +68,7 @@ import java.util.Date
 import java.util.Locale
 
 private enum class DashboardFilter(val label: String) {
-    ALL("All Tracked"),
+    ALL("All"),
     VERIFIED_DEALS("Verified Deals"),
     WARNINGS("Inflated MSRP"),
 }
@@ -70,20 +76,24 @@ private enum class DashboardFilter(val label: String) {
 @Composable
 fun DashboardScreen(
     trackedItems: List<TrackedItemWithHistory>,
+    watchedQueries: List<WatchedQueryEntity>,
     settings: UserSettings,
     dashboardState: DashboardActionState,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onScanNow: () -> Unit,
-    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenTrackDialog: () -> Unit,
     onSelectTrendAsin: (String) -> Unit,
     onOpenProductInAmazon: (String) -> Unit,
     onOpenItemSheet: (String) -> Unit,
     onToggleItemAlert: (String, Boolean) -> Unit,
+    onToggleSaveToMonitor: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var activeFilter by remember { mutableStateOf(DashboardFilter.ALL) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var onlySourceVerified by remember { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("MMM d, h:mm a", Locale.US) }
 
     val verifiedDealsCount = remember(trackedItems) {
@@ -92,18 +102,46 @@ fun DashboardScreen(
                 it.analysis.status == VerificationStatus.ALL_TIME_LOW
         }
     }
+    val sourceVerifiedCount = remember(trackedItems) {
+        trackedItems.count { it.analysis.isVerifiedByAnySource }
+    }
     val activeAlertCount = remember(trackedItems) {
         trackedItems.count { it.item.isAlertActive }
     }
 
-    val filteredItems = remember(trackedItems, activeFilter) {
-        when (activeFilter) {
-            DashboardFilter.ALL -> trackedItems
-            DashboardFilter.VERIFIED_DEALS -> trackedItems.filter { it.analysis.meetsThreshold }
-            DashboardFilter.WARNINGS -> trackedItems.filter {
-                it.analysis.status == VerificationStatus.INFLATED_LIST_PRICE
+    val filteredItems = remember(trackedItems, activeFilter, selectedCategory, onlySourceVerified) {
+        trackedItems.filter { entry ->
+            val matchesStatus = when (activeFilter) {
+                DashboardFilter.ALL -> true
+                DashboardFilter.VERIFIED_DEALS -> entry.analysis.meetsThreshold
+                DashboardFilter.WARNINGS -> entry.analysis.status == VerificationStatus.INFLATED_LIST_PRICE
+            }
+            val matchesCat = selectedCategory == null ||
+                entry.item.categoryQuery.equals(selectedCategory, ignoreCase = true)
+            val matchesSourceVerified = !onlySourceVerified || entry.analysis.isVerifiedByAnySource
+            matchesStatus && matchesCat && matchesSourceVerified
+        }
+    }
+
+    // Group separated by categories configured in Settings (plus any custom tracked items)
+    val groupedByCategory = remember(filteredItems, watchedQueries) {
+        val orderedLabels = watchedQueries.filter { it.isActive }.map { it.label }
+        val grouped = filteredItems.groupBy { it.item.categoryQuery.ifBlank { "Custom Tracked" } }
+        val orderedKeys = buildList {
+            orderedLabels.forEach { label ->
+                if (grouped.containsKey(label)) add(label)
+            }
+            grouped.keys.forEach { key ->
+                if (none { it.equals(key, ignoreCase = true) }) add(key)
             }
         }
+        orderedKeys.map { key -> key to grouped[key].orEmpty() }
+    }
+
+    val availableCategoryLabels = remember(trackedItems, watchedQueries) {
+        (watchedQueries.filter { it.isActive }.map { it.label } +
+            trackedItems.map { it.item.categoryQuery.ifBlank { "Custom Tracked" } })
+            .distinct()
     }
 
     val spotlightItem = remember(trackedItems, dashboardState.selectedTrendAsin) {
@@ -127,6 +165,10 @@ fun DashboardScreen(
                     activeAlertCount = activeAlertCount,
                     verifiedDealsCount = verifiedDealsCount,
                     minDiscountPercent = settings.minDiscountPercent,
+                    activeCategoriesLabel = watchedQueries
+                        .filter { it.isActive }
+                        .joinToString(", ") { it.label }
+                        .ifBlank { "No categories selected" },
                     lastScanMs = settings.lastBackgroundScanMs,
                     isScanning = dashboardState.isScanning,
                     timeFormat = timeFmt,
@@ -203,7 +245,7 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Active Price Alerts",
+                            text = "Verified Deals & Alerts",
                             style = MaterialTheme.typography.titleLarge,
                         )
                         Text(
@@ -212,6 +254,29 @@ fun DashboardScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+
+                    FilterChip(
+                        selected = onlySourceVerified,
+                        onClick = { onlySourceVerified = !onlySourceVerified },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (onlySourceVerified) Icons.Filled.Check else Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        label = {
+                            Text("Verified by 1+ Source ($sourceVerifiedCount)")
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("filter_verified_any_source_toggle"),
+                    )
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(DashboardFilter.entries) { filter ->
@@ -222,34 +287,73 @@ fun DashboardScreen(
                             )
                         }
                     }
+
+                    if (availableCategoryLabels.size > 1) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = selectedCategory == null,
+                                    onClick = { selectedCategory = null },
+                                    label = { Text("All Categories") },
+                                )
+                            }
+                            items(availableCategoryLabels) { cat ->
+                                FilterChip(
+                                    selected = selectedCategory.equals(cat, ignoreCase = true),
+                                    onClick = {
+                                        selectedCategory = if (selectedCategory.equals(cat, ignoreCase = true)) null else cat
+                                    },
+                                    label = { Text(cat) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            if (filteredItems.isEmpty()) {
+            if (groupedByCategory.isEmpty()) {
                 item {
                     EmptyDashboardCard(
                         hasAnyItems = trackedItems.isNotEmpty(),
-                        onSearchBoardGames = onOpenSearch,
-                        onTrackAsin = onOpenTrackDialog,
+                        isScanning = dashboardState.isScanning,
+                        onScanNow = onScanNow,
+                        onOpenSettings = onOpenSettings,
+                        onClearFilters = {
+                            activeFilter = DashboardFilter.ALL
+                            selectedCategory = null
+                            onlySourceVerified = false
+                        },
                     )
                 }
             } else {
-                items(filteredItems, key = { it.item.asin }) { tracked ->
-                    DealProductCard(
-                        asin = tracked.item.asin,
-                        title = tracked.item.title,
-                        imageUrl = tracked.item.imageUrl,
-                        rating = tracked.item.rating,
-                        reviewCount = tracked.item.reviewCount,
-                        snapshots = tracked.snapshots,
-                        analysis = tracked.analysis,
-                        isAlertActive = tracked.item.isAlertActive,
-                        onOpenAmazon = { onOpenProductInAmazon(tracked.item.asin) },
-                        onViewTrends = { onOpenItemSheet(tracked.item.asin) },
-                        onToggleTrackOrAlert = {
-                            onToggleItemAlert(tracked.item.asin, !tracked.item.isAlertActive)
-                        },
-                    )
+                groupedByCategory.forEach { (categoryName, categoryItems) ->
+                    item(key = "header_$categoryName") {
+                        CategorySectionHeader(
+                            categoryName = categoryName,
+                            itemCount = categoryItems.size,
+                        )
+                    }
+                    items(categoryItems, key = { "${categoryName}_${it.item.asin}" }) { tracked ->
+                        DealProductCard(
+                            asin = tracked.item.asin,
+                            title = tracked.item.title,
+                            imageUrl = tracked.item.imageUrl,
+                            rating = tracked.item.rating,
+                            reviewCount = tracked.item.reviewCount,
+                            snapshots = tracked.snapshots,
+                            analysis = tracked.analysis,
+                            isAlertActive = tracked.item.isAlertActive,
+                            isSavedToMonitor = tracked.item.isSpecificWatchlist,
+                            onOpenAmazon = { onOpenProductInAmazon(tracked.item.asin) },
+                            onViewTrends = { onOpenItemSheet(tracked.item.asin) },
+                            onToggleTrackOrAlert = {
+                                onToggleItemAlert(tracked.item.asin, !tracked.item.isAlertActive)
+                            },
+                            onToggleSaveToMonitor = {
+                                onToggleSaveToMonitor(tracked.item.asin, !tracked.item.isSpecificWatchlist)
+                            },
+                        )
+                    }
                 }
             }
 
@@ -259,10 +363,56 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun CategorySectionHeader(
+    categoryName: String,
+    itemCount: Int,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("category_header_$categoryName"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Category,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = categoryName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            Text(
+                text = "$itemCount item(s)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
 private fun HeroBannerCard(
     activeAlertCount: Int,
     verifiedDealsCount: Int,
     minDiscountPercent: Int,
+    activeCategoriesLabel: String,
     lastScanMs: Long,
     isScanning: Boolean,
     timeFormat: SimpleDateFormat,
@@ -280,17 +430,17 @@ private fun HeroBannerCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(220.dp),
+                    .height(232.dp),
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(220.dp)
+                    .height(232.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color(0xCC092622),
-                                Color(0xE6081D1A),
+                                Color(0xEB081D1A),
                             )
                         )
                     )
@@ -308,12 +458,12 @@ private fun HeroBannerCard(
                 )
                 Text(
                     text = if (lastScanMs > 0L) {
-                        "Last Amazon scan: ${timeFormat.format(Date(lastScanMs))}"
+                        "Categories: $activeCategoriesLabel • Last scan ${timeFormat.format(Date(lastScanMs))}"
                     } else {
-                        stringResource(R.string.hero_subtitle)
+                        "Categories: $activeCategoriesLabel • Verifies Amazon & CamelCamelCamel history"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.86f),
+                    color = Color.White.copy(alpha = 0.88f),
                     maxLines = 2,
                 )
 
@@ -439,8 +589,10 @@ private fun NotificationPermissionBanner(onAllow: () -> Unit) {
 @Composable
 private fun EmptyDashboardCard(
     hasAnyItems: Boolean,
-    onSearchBoardGames: () -> Unit,
-    onTrackAsin: () -> Unit,
+    isScanning: Boolean,
+    onScanNow: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onClearFilters: () -> Unit,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -463,31 +615,41 @@ private fun EmptyDashboardCard(
                     .clip(MaterialTheme.shapes.medium),
             )
             Text(
-                text = if (hasAnyItems) "No items match this filter" else "Start Tracking Amazon Deals",
+                text = if (hasAnyItems) "No items match active filters" else "Scan Amazon for Verified Sales",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
                 text = if (hasAnyItems) {
-                    "Switch to All Tracked or run another Amazon scan."
+                    "Reset your dashboard filters or run Scan Amazon again."
                 } else {
-                    "Search Amazon for board games or custom items, or paste any Amazon URL/ASIN to verify real discounts over time."
+                    "Tap Scan Amazon to search your Settings categories for deals at your target % off, then verify each sale against Amazon price history and CamelCamelCamel."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onSearchBoardGames,
-                    modifier = Modifier.testTag("empty_search_amazon_button"),
-                ) {
-                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Search Amazon")
+                if (hasAnyItems) {
+                    Button(
+                        onClick = onClearFilters,
+                        modifier = Modifier.testTag("clear_dashboard_filters_button"),
+                    ) {
+                        Text("Show All Items")
+                    }
+                } else {
+                    Button(
+                        onClick = onScanNow,
+                        enabled = !isScanning,
+                        modifier = Modifier.testTag("empty_scan_amazon_button"),
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Scan Amazon")
+                    }
                 }
-                OutlinedButton(onClick = onTrackAsin) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                OutlinedButton(onClick = onOpenSettings) {
+                    Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Add ASIN")
+                    Text("Categories")
                 }
             }
         }

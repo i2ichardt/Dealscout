@@ -14,13 +14,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,7 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +54,7 @@ import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
 import com.example.domain.VerifiedDealAnalysis
 import com.example.ui.theme.AllTimeLowCyan
+import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.InflatedAmber
 import com.example.ui.theme.VerifiedEmerald
 
@@ -88,7 +95,7 @@ fun VerificationBadge(
     val text = if (discountPercent > 0 &&
         (status == VerificationStatus.ALL_TIME_LOW || status == VerificationStatus.GENUINE_DEAL)
     ) {
-        "${status.label} • -$discountPercent%"
+        "${status.label} • -${discountPercent}%"
     } else {
         status.label
     }
@@ -120,6 +127,70 @@ fun VerificationBadge(
 }
 
 @Composable
+fun SourceVerificationIconPill(
+    sourceName: String,
+    verified: Boolean?,
+    verifiedIcon: ImageVector,
+    modifier: Modifier = Modifier,
+) {
+    val (bg, fg, icon, statusWord) = when (verified) {
+        true -> listOf(
+            VerifiedEmerald.copy(alpha = 0.14f),
+            VerifiedEmerald,
+            verifiedIcon,
+            "$sourceName Verified",
+        )
+        false -> listOf(
+            ErrorCrimson.copy(alpha = 0.12f),
+            ErrorCrimson,
+            Icons.Filled.Cancel,
+            "$sourceName Failed",
+        )
+        null -> listOf(
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Outlined.HourglassEmpty,
+            "$sourceName Pending",
+        )
+    }
+
+    val bgColor = bg as androidx.compose.ui.graphics.Color
+    val fgColor = fg as androidx.compose.ui.graphics.Color
+    val iconVec = icon as ImageVector
+    val description = statusWord as String
+    val shortLabel = when (verified) {
+        true -> "$sourceName ✓"
+        false -> "$sourceName ✕"
+        null -> "$sourceName —"
+    }
+
+    Surface(
+        color = bgColor,
+        shape = MaterialTheme.shapes.small,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = iconVec,
+                contentDescription = description,
+                tint = fgColor,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = shortLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = fgColor,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
 fun DealProductCard(
     asin: String,
     title: String,
@@ -129,9 +200,11 @@ fun DealProductCard(
     snapshots: List<PriceSnapshotEntity>,
     analysis: VerifiedDealAnalysis,
     isAlertActive: Boolean?,
+    isSavedToMonitor: Boolean = false,
     onOpenAmazon: () -> Unit,
     onViewTrends: () -> Unit,
     onToggleTrackOrAlert: (() -> Unit)? = null,
+    onToggleSaveToMonitor: (() -> Unit)? = null,
     isTracked: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -214,6 +287,28 @@ fun DealProductCard(
                         }
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Dedicated per-source verification icons: Amazon History & CamelCamelCamel
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SourceVerificationIconPill(
+                    sourceName = "Amazon Hist",
+                    verified = analysis.amazonHistoryVerified,
+                    verifiedIcon = Icons.Filled.VerifiedUser,
+                    modifier = Modifier.testTag("amazon_verified_badge_$asin"),
+                )
+                SourceVerificationIconPill(
+                    sourceName = "Camel",
+                    verified = analysis.camelHistoryVerified,
+                    verifiedIcon = Icons.Filled.Timeline,
+                    modifier = Modifier.testTag("camel_verified_badge_$asin"),
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -311,6 +406,20 @@ fun DealProductCard(
                             contentDescription = "View price history chart",
                             tint = MaterialTheme.colorScheme.primary,
                         )
+                    }
+                    if (onToggleSaveToMonitor != null) {
+                        IconButton(
+                            onClick = onToggleSaveToMonitor,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("monitor_save_button_$asin"),
+                        ) {
+                            Icon(
+                                imageVector = if (isSavedToMonitor) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = if (isSavedToMonitor) "Saved to Monitor" else "Save to Monitor",
+                                tint = if (isSavedToMonitor) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     if (onToggleTrackOrAlert != null) {
                         IconButton(

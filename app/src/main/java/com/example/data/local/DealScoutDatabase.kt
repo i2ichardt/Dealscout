@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
         WatchedQueryEntity::class,
         AlertEventEntity::class,
     ],
-    version = 2,
+    version = 4,
     exportSchema = false,
 )
 abstract class DealScoutDatabase : RoomDatabase() {
@@ -45,8 +45,8 @@ abstract class DealScoutDatabase : RoomDatabase() {
                         CoroutineScope(Dispatchers.IO).launch {
                             INSTANCE?.dealScoutDao()?.upsertWatchedQuery(
                                 WatchedQueryEntity(
-                                    query = "board games",
-                                    label = "Board Games",
+                                    query = "boardgames",
+                                    label = "Boardgames",
                                     isActive = true,
                                     lastScannedAtMs = null,
                                     lastDealCount = 0,

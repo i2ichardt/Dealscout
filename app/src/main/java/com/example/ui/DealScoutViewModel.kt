@@ -10,7 +10,6 @@ import com.example.data.local.UserSettings
 import com.example.data.local.WatchedQueryEntity
 import com.example.data.remote.AmazonFetchResult
 import com.example.data.remote.AmazonProductListing
-import com.example.data.repository.SearchListingWithAnalysis
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.worker.PriceMonitorWorker
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,13 +20,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class SearchUiState(
-    val query: String = "board games",
-    val discountFilterOverride: Int? = null,
-    val isLoading: Boolean = false,
-    val results: List<SearchListingWithAnalysis> = emptyList(),
+data class MonitorLookupState(
+    val query: String = "",
+    val isSearching: Boolean = false,
+    val matches: List<AmazonProductListing> = emptyList(),
     val errorMessage: String? = null,
-    val hasSearched: Boolean = false,
 )
 
 data class DashboardActionState(
@@ -60,76 +57,51 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     val unreadAlertCount: StateFlow<Int> = repository.unreadAlertCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    private val _searchState = MutableStateFlow(SearchUiState())
-    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
-
     private val _dashboardState = MutableStateFlow(DashboardActionState())
     val dashboardState: StateFlow<DashboardActionState> = _dashboardState.asStateFlow()
 
-    fun updateSearchQuery(query: String) {
-        _searchState.update { it.copy(query = query) }
+    private val _monitorLookupState = MutableStateFlow(MonitorLookupState())
+    val monitorLookupState: StateFlow<MonitorLookupState> = _monitorLookupState.asStateFlow()
+
+    fun updateMonitorLookupQuery(query: String) {
+        _monitorLookupState.update { it.copy(query = query) }
     }
 
-    fun updateSearchDiscountOverride(percent: Int?) {
-        _searchState.update { it.copy(discountFilterOverride = percent) }
-    }
-
-    fun executeAmazonSearch(queryOverride: String? = null) {
-        val targetQuery = (queryOverride ?: _searchState.value.query).trim().ifBlank { "board games" }
-        _searchState.update {
-            it.copy(query = targetQuery, isLoading = true, errorMessage = null, hasSearched = true)
-        }
+    fun findSpecificItemsToMonitor() {
+        val q = _monitorLookupState.value.query.trim()
+        if (q.isBlank()) return
+        _monitorLookupState.update { it.copy(isSearching = true, errorMessage = null) }
         viewModelScope.launch {
-            when (val res = repository.searchAmazon(targetQuery, _searchState.value.discountFilterOverride)) {
+            when (val res = repository.findSpecificItemsOnAmazon(q)) {
                 is AmazonFetchResult.Success -> {
-                    _searchState.update {
-                        it.copy(isLoading = false, results = res.data, errorMessage = null)
+                    _monitorLookupState.update {
+                        it.copy(isSearching = false, matches = res.data, errorMessage = null)
                     }
                 }
                 is AmazonFetchResult.CaptchaRequired -> {
-                    _searchState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = "Amazon requested quick browser verification.",
-                        )
+                    _monitorLookupState.update {
+                        it.copy(isSearching = false, errorMessage = "Amazon verification requested.")
                     }
                     _dashboardState.update { it.copy(captchaUrl = res.url) }
                 }
                 is AmazonFetchResult.Error -> {
-                    _searchState.update {
-                        it.copy(isLoading = false, errorMessage = res.message)
+                    _monitorLookupState.update {
+                        it.copy(isSearching = false, errorMessage = res.message)
                     }
                 }
             }
         }
     }
 
-    fun fetchCamelTopDrops() {
-        val filterQuery = _searchState.value.query.trim()
-        _searchState.update {
-            it.copy(isLoading = true, errorMessage = null, hasSearched = true)
-        }
+    fun saveSpecificListingToMonitor(listing: AmazonProductListing) {
         viewModelScope.launch {
-            when (val res = repository.fetchCamelTopDrops(filterQuery, _searchState.value.discountFilterOverride)) {
-                is AmazonFetchResult.Success -> {
-                    _searchState.update {
-                        it.copy(isLoading = false, results = res.data, errorMessage = null)
-                    }
-                }
-                is AmazonFetchResult.CaptchaRequired -> {
-                    _searchState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = "CamelCamelCamel requested quick browser verification.",
-                        )
-                    }
-                    _dashboardState.update { it.copy(captchaUrl = res.url) }
-                }
-                is AmazonFetchResult.Error -> {
-                    _searchState.update {
-                        it.copy(isLoading = false, errorMessage = res.message)
-                    }
-                }
+            _dashboardState.update { it.copy(isAddingItem = true) }
+            repository.saveSpecificListingToMonitor(listing)
+            _dashboardState.update {
+                it.copy(
+                    isAddingItem = false,
+                    statusMessage = "Saved \"${listing.title.take(30)}\" to monitored items.",
+                )
             }
         }
     }
@@ -152,21 +124,6 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun trackSearchListing(listing: AmazonProductListing) {
-        viewModelScope.launch {
-            repository.trackListing(listing)
-            // Reflect updated tracking state in current search list
-            _searchState.update { state ->
-                state.copy(
-                    results = state.results.map {
-                        if (it.listing.asin == listing.asin) it.copy(isTracked = true) else it
-                    }
-                )
-            }
-            _dashboardState.update { it.copy(statusMessage = "Tracking ${listing.title.take(32)}...") }
-        }
-    }
-
     fun trackAsinOrUrl(input: String, targetPriceDollars: Double?, customMinDiscount: Int?) {
         viewModelScope.launch {
             _dashboardState.update { it.copy(isAddingItem = true, statusMessage = null) }
@@ -176,7 +133,7 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                         it.copy(
                             isAddingItem = false,
                             selectedTrendAsin = res.data.asin,
-                            statusMessage = "Now tracking ${res.data.title.take(36)}",
+                            statusMessage = "Saved ${res.data.title.take(36)} to monitor",
                         )
                     }
                 }
@@ -204,11 +161,11 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         isScanning = false,
                         captchaUrl = summary.captchaUrl,
-                        statusMessage = "Amazon verification needed to complete scan.",
+                        statusMessage = "Verification needed to complete Amazon scan.",
                     )
                 }
             } else {
-                val msg = "Scanned ${summary.scannedItems} items & ${summary.scannedQueries} searches. " +
+                val msg = "Scanned ${summary.scannedQueries} category(s) & ${summary.scannedItems} item(s). " +
                     "${summary.alertsTriggered} new verified deal alert(s)."
                 _dashboardState.update {
                     it.copy(isScanning = false, statusMessage = msg)
@@ -228,11 +185,7 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     fun dismissCaptchaDialog(retryAfterSuccess: Boolean = false) {
         _dashboardState.update { it.copy(captchaUrl = null) }
         if (retryAfterSuccess) {
-            if (_searchState.value.hasSearched) {
-                executeAmazonSearch()
-            } else {
-                runManualScan()
-            }
+            runManualScan()
         }
     }
 
@@ -242,6 +195,15 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleItemAlert(asin: String, active: Boolean) {
         viewModelScope.launch { repository.setItemAlertActive(asin, active) }
+    }
+
+    fun toggleSaveToMonitor(asin: String, saved: Boolean) {
+        viewModelScope.launch {
+            repository.setItemSpecificWatchlist(asin, saved)
+            _dashboardState.update {
+                it.copy(statusMessage = if (saved) "Saved to Monitor tab." else "Removed from Monitor tab.")
+            }
+        }
     }
 
     fun updateItemThreshold(asin: String, targetDollars: Double?, customMinDiscount: Int?) {
@@ -298,10 +260,6 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setPreferAmazonApp(prefer: Boolean) {
         viewModelScope.launch { settingsRepo.setPreferAmazonApp(prefer) }
-    }
-
-    fun setDefaultSearchQuery(query: String) {
-        viewModelScope.launch { settingsRepo.setDefaultSearchQuery(query) }
     }
 
     fun sendTestNotification(): Boolean = repository.sendTestNotificationForLatestOrSample()

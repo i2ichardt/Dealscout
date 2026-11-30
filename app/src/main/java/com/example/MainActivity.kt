@@ -19,13 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -68,13 +68,13 @@ import com.example.ui.components.ItemTrendBottomSheet
 import com.example.ui.components.TrackAsinDialog
 import com.example.ui.screens.AlertsLogScreen
 import com.example.ui.screens.DashboardScreen
-import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.MonitoredItemsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.DealScoutTheme
 import kotlinx.serialization.Serializable
 
 @Serializable data object DashboardRoute
-@Serializable data object DiscoverRoute
+@Serializable data object MonitoredRoute
 @Serializable data object AlertsRoute
 @Serializable data object SettingsRoute
 
@@ -109,8 +109,8 @@ fun DealScoutApp() {
     val watchedQueries by viewModel.watchedQueries.collectAsStateWithLifecycle()
     val alertEvents by viewModel.alertEvents.collectAsStateWithLifecycle()
     val unreadAlertCount by viewModel.unreadAlertCount.collectAsStateWithLifecycle()
-    val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
+    val monitorLookupState by viewModel.monitorLookupState.collectAsStateWithLifecycle()
 
     var hasNotificationPermission by remember {
         mutableStateOf(
@@ -162,11 +162,11 @@ fun DealScoutApp() {
                 tag = "nav_dashboard",
             ),
             NavDestinationItem(
-                route = DiscoverRoute,
-                labelRes = R.string.nav_discover,
-                selectedIcon = Icons.Filled.Search,
-                unselectedIcon = Icons.Outlined.Search,
-                tag = "nav_discover",
+                route = MonitoredRoute,
+                labelRes = R.string.nav_monitor,
+                selectedIcon = Icons.Filled.Bookmark,
+                unselectedIcon = Icons.Outlined.BookmarkBorder,
+                tag = "nav_monitor",
             ),
             NavDestinationItem(
                 route = AlertsRoute,
@@ -276,34 +276,38 @@ fun DealScoutApp() {
                         composable<DashboardRoute> {
                             DashboardScreen(
                                 trackedItems = trackedItems,
+                                watchedQueries = watchedQueries,
                                 settings = settings,
                                 dashboardState = dashboardState,
                                 hasNotificationPermission = hasNotificationPermission,
                                 onRequestNotificationPermission = requestNotifications,
                                 onScanNow = viewModel::runManualScan,
-                                onOpenSearch = { navigateTo(DiscoverRoute) },
+                                onOpenSettings = { navigateTo(SettingsRoute) },
                                 onOpenTrackDialog = { showTrackDialog = true },
                                 onSelectTrendAsin = viewModel::selectTrendAsin,
                                 onOpenProductInAmazon = openInAmazon,
                                 onOpenItemSheet = viewModel::openDetailSheet,
                                 onToggleItemAlert = viewModel::toggleItemAlert,
+                                onToggleSaveToMonitor = viewModel::toggleSaveToMonitor,
                             )
                         }
 
-                        composable<DiscoverRoute> {
-                            DiscoverScreen(
-                                searchState = searchState,
-                                settings = settings,
-                                onQueryChange = viewModel::updateSearchQuery,
-                                onDiscountOverrideChange = viewModel::updateSearchDiscountOverride,
-                                onSearch = viewModel::executeAmazonSearch,
-                                onFetchCamelTopDrops = viewModel::fetchCamelTopDrops,
-                                onAddWatchedQuery = { q ->
-                                    viewModel.addWatchedQuery(q)
-                                },
-                                onTrackListing = viewModel::trackSearchListing,
+                        composable<MonitoredRoute> {
+                            val monitoredItems = remember(trackedItems) {
+                                trackedItems.filter { it.item.isSpecificWatchlist }
+                            }
+                            MonitoredItemsScreen(
+                                monitoredItems = monitoredItems,
+                                lookupState = monitorLookupState,
+                                isAddingItem = dashboardState.isAddingItem,
+                                onLookupQueryChange = viewModel::updateMonitorLookupQuery,
+                                onSearchSpecificItems = viewModel::findSpecificItemsToMonitor,
+                                onSaveSearchListing = viewModel::saveSpecificListingToMonitor,
+                                onOpenTrackAsinDialog = { showTrackDialog = true },
                                 onOpenProductInAmazon = openInAmazon,
                                 onOpenItemSheet = viewModel::openDetailSheet,
+                                onToggleItemAlert = viewModel::toggleItemAlert,
+                                onToggleSaveToMonitor = viewModel::toggleSaveToMonitor,
                             )
                         }
 

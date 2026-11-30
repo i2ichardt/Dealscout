@@ -23,6 +23,7 @@ data class TrackedItemEntity(
     val reviewCount: Int?,
     val dealBadge: String?,
     val isAlertActive: Boolean = true,
+    val isSpecificWatchlist: Boolean = false,
     val lastCheckedAtMs: Long,
     val createdAtMs: Long,
 )

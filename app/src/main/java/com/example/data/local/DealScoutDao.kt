@@ -24,6 +24,9 @@ interface DealScoutDao {
     @Query("UPDATE tracked_items SET isAlertActive = :active WHERE asin = :asin")
     suspend fun setItemAlertActive(asin: String, active: Boolean)
 
+    @Query("UPDATE tracked_items SET isSpecificWatchlist = :saved WHERE asin = :asin")
+    suspend fun setItemSpecificWatchlist(asin: String, saved: Boolean)
+
     @Query("UPDATE tracked_items SET targetPriceCents = :targetPriceCents, customMinDiscountPercent = :minDiscount WHERE asin = :asin")
     suspend fun updateItemAlertThresholds(asin: String, targetPriceCents: Int?, minDiscount: Int?)
 

@@ -78,7 +78,7 @@ fun SettingsScreen(
         ) {
             item {
                 Text(
-                    text = "Alert & Search Settings",
+                    text = "Scan & Alert Settings",
                     style = MaterialTheme.typography.headlineSmall,
                 )
             }
@@ -104,7 +104,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    text = "Trigger alerts & deal filters at or above this percentage off.",
+                                    text = "Scan Amazon for deals at or above this % off and verify against price history.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -134,11 +134,11 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Verify Against Price History",
+                                    text = "Require Historical Verification",
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                                 Text(
-                                    text = "Require sale price to beat recorded historical average, blocking fake inflated List Prices.",
+                                    text = "Verify Amazon sale prices against Amazon price history and CamelCamelCamel before alerting.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -154,7 +154,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Watched Amazon Queries Card
+            // Search Categories Card
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
@@ -165,11 +165,11 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "Watched Amazon Searches",
+                            text = "Amazon Search Categories",
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = "DealScout periodically searches Amazon directly for these items and alerts you on genuine drops.",
+                            text = "Categories & items configured here are scanned on Amazon and separated into sections on your Dashboard.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -182,8 +182,8 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = newQueryText,
                                 onValueChange = { newQueryText = it },
-                                label = { Text("Add item or category") },
-                                placeholder = { Text("e.g. Wingspan, LEGO") },
+                                label = { Text("Add category or item") },
+                                placeholder = { Text("e.g. boardgames, strategy games") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -201,7 +201,7 @@ fun SettingsScreen(
                                     .height(56.dp)
                                     .testTag("add_watched_query_button"),
                             ) {
-                                Icon(Icons.Filled.Add, contentDescription = "Add search")
+                                Icon(Icons.Filled.Add, contentDescription = "Add category")
                             }
                         }
 
@@ -215,9 +215,9 @@ fun SettingsScreen(
                                     Text(wq.label, style = MaterialTheme.typography.titleSmall)
                                     Text(
                                         text = if (wq.lastScannedAtMs != null) {
-                                            "Query: \"${wq.query}\" • ${wq.lastDealCount} deal(s) last scan"
+                                            "Search: \"${wq.query}\" • ${wq.lastDealCount} verified deal(s)"
                                         } else {
-                                            "Query: \"${wq.query}\""
+                                            "Search: \"${wq.query}\""
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -231,7 +231,7 @@ fun SettingsScreen(
                                     IconButton(onClick = { onDeleteWatchedQuery(wq.query) }) {
                                         Icon(
                                             Icons.Filled.Delete,
-                                            contentDescription = "Delete watched query",
+                                            contentDescription = "Delete category",
                                         )
                                     }
                                 }
