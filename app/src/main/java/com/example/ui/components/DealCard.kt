@@ -23,9 +23,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material3.ButtonDefaults
@@ -288,36 +286,53 @@ fun DealProductCard(
                         }
                     }
                 }
+
+                val displayDiscountPct = if (analysis.genuineDiscountPercent > 0) {
+                    analysis.genuineDiscountPercent
+                } else {
+                    analysis.claimedDiscountPercent
+                }
+                if (displayDiscountPct > 0) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .testTag("discount_percent_big_$asin"),
+                    ) {
+                        Text(
+                            text = "-${displayDiscountPct}%",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = when {
+                                analysis.aiSearchVerified == true || analysis.meetsThreshold -> VerifiedEmerald
+                                analysis.status == VerificationStatus.INFLATED_LIST_PRICE -> InflatedAmber
+                                else -> MaterialTheme.colorScheme.primary
+                            },
+                        )
+                        Text(
+                            text = "OFF",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Dedicated per-source verification icons: Amazon History & CamelCamelCamel
+            // Verification badge from Google Search AI Mode
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SourceVerificationIconPill(
-                    sourceName = "Amazon Hist",
-                    verified = analysis.amazonHistoryVerified,
-                    verifiedIcon = Icons.Filled.VerifiedUser,
-                    modifier = Modifier.testTag("amazon_verified_badge_$asin"),
+                    sourceName = "AI Verified",
+                    verified = analysis.aiSearchVerified,
+                    verifiedIcon = Icons.Filled.AutoAwesome,
+                    modifier = Modifier.testTag("ai_verified_badge_$asin"),
                 )
-                SourceVerificationIconPill(
-                    sourceName = "Camel",
-                    verified = analysis.camelHistoryVerified,
-                    verifiedIcon = Icons.Filled.Timeline,
-                    modifier = Modifier.testTag("camel_verified_badge_$asin"),
-                )
-                if (analysis.aiSearchVerified != null) {
-                    SourceVerificationIconPill(
-                        sourceName = "AI Search",
-                        verified = analysis.aiSearchVerified,
-                        verifiedIcon = Icons.Filled.AutoAwesome,
-                        modifier = Modifier.testTag("ai_verified_badge_$asin"),
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

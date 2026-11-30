@@ -138,7 +138,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                                 Text(
-                                    text = "Verify Amazon sale prices against Amazon price history and CamelCamelCamel before alerting.",
+                                    text = "Verify Amazon sale prices against Google AI Search price history in background checks.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

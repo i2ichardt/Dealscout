@@ -4,7 +4,7 @@ import android.app.Application
 import com.example.data.local.DealScoutDatabase
 import com.example.data.local.SettingsRepository
 import com.example.data.remote.AmazonDirectService
-import com.example.data.remote.CamelCamelCamelService
+import com.example.data.remote.GoogleAiModeWebViewFetcher
 import com.example.data.repository.DealRepository
 import com.example.worker.NotificationHelper
 import com.example.worker.PriceMonitorWorker
@@ -17,13 +17,13 @@ class AppContainer(application: Application) {
     val database = DealScoutDatabase.getInstance(application)
     val settingsRepository = SettingsRepository(application)
     val amazonService = AmazonDirectService(sharedHttpClient)
-    val camelService = CamelCamelCamelService(sharedHttpClient)
+    val googleAiFetcher = GoogleAiModeWebViewFetcher(application)
     val notificationHelper = NotificationHelper(application)
     val dealRepository = DealRepository(
         dao = database.dealScoutDao(),
         settingsRepo = settingsRepository,
         amazonService = amazonService,
-        camelService = camelService,
+        googleAiFetcher = googleAiFetcher,
         notificationHelper = notificationHelper,
     )
 }

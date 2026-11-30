@@ -112,7 +112,7 @@ fun DealScoutApp() {
     val unreadAlertCount by viewModel.unreadAlertCount.collectAsStateWithLifecycle()
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val monitorLookupState by viewModel.monitorLookupState.collectAsStateWithLifecycle()
-    val onlySourceVerified by viewModel.onlySourceVerified.collectAsStateWithLifecycle()
+    val onlyAiVerified by viewModel.onlyAiVerified.collectAsStateWithLifecycle()
 
     var hasNotificationPermission by remember {
         mutableStateOf(
@@ -281,10 +281,10 @@ fun DealScoutApp() {
                                 watchedQueries = watchedQueries,
                                 settings = settings,
                                 dashboardState = dashboardState,
-                                onlySourceVerified = onlySourceVerified,
+                                onlyAiVerified = onlyAiVerified,
                                 hasNotificationPermission = hasNotificationPermission,
                                 onRequestNotificationPermission = requestNotifications,
-                                onToggleOnlySourceVerified = viewModel::setOnlySourceVerified,
+                                onToggleOnlyAiVerified = viewModel::setOnlyAiVerified,
                                 onScanNow = { viewModel.runManualScan() },
                                 onOpenSettings = { navigateTo(SettingsRoute) },
                                 onOpenTrackDialog = { showTrackDialog = true },
@@ -373,7 +373,7 @@ fun DealScoutApp() {
             defaultMinDiscount = settings.minDiscountPercent,
             onDismiss = { viewModel.openDetailSheet(null) },
             onOpenAmazon = { openInAmazon(sheetItem.item.asin) },
-            onRefreshCamelHistory = { viewModel.refreshCamelHistoryForItem(sheetItem.item.asin) },
+            onAutoVerifyAiSearch = { viewModel.verifyItemWithAiSearch(sheetItem.item.asin) },
             onOpenGoogleAiModeSearch = { viewModel.openAiModeSearch(sheetItem.item.asin) },
             onToggleAlert = { active -> viewModel.toggleItemAlert(sheetItem.item.asin, active) },
             onUpdateThreshold = { targetDollars, minPct ->

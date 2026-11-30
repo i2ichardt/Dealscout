@@ -9,7 +9,7 @@ enum class VerificationStatus(val label: String) {
     ALL_TIME_LOW("All-Time Low"),
     GENUINE_DEAL("Genuine Sale"),
     INFLATED_LIST_PRICE("Inflated List Price"),
-    TRACKING_BASELINE("Tracking Baseline"),
+    TRACKING_BASELINE("Unverified Deal"),
     REGULAR_PRICE("Regular Price"),
 }
 
@@ -25,13 +25,11 @@ data class VerifiedDealAnalysis(
     val sampleCount: Int,
     val meetsThreshold: Boolean,
     val explanation: String,
-    val historySourceLabel: String = "Local Checks",
-    val amazonHistoryVerified: Boolean? = null,
-    val camelHistoryVerified: Boolean? = null,
+    val historySourceLabel: String = "Google AI Search",
     val aiSearchVerified: Boolean? = null,
 ) {
-    val isVerifiedByAnySource: Boolean
-        get() = amazonHistoryVerified == true || camelHistoryVerified == true || aiSearchVerified == true
+    val isVerifiedByAi: Boolean
+        get() = aiSearchVerified == true
 }
 
 object DiscountVerifier {
@@ -39,14 +37,10 @@ object DiscountVerifier {
     fun analyze(
         currentPriceCents: Int,
         listPriceCents: Int?,
-        amazonTypicalPriceCents: Int?,
         snapshots: List<PriceSnapshotEntity>,
         minDiscountPercent: Int,
         verifyAgainstHistory: Boolean,
         targetPriceCents: Int? = null,
-        camelAvgCents: Int? = null,
-        camelLowCents: Int? = null,
-        camelHighCents: Int? = null,
         aiAvgCents: Int? = null,
         aiLowCents: Int? = null,
         aiHighCents: Int? = null,
@@ -64,42 +58,14 @@ object DiscountVerifier {
                 sampleCount = snapshots.size,
                 meetsThreshold = false,
                 explanation = "Price unavailable on Amazon.",
-                amazonHistoryVerified = null,
-                camelHistoryVerified = null,
+                aiSearchVerified = null,
             )
         }
 
-        val referenceListCents = listPriceCents ?: amazonTypicalPriceCents
-        val claimedDiscount = percentOff(referenceListCents, currentPriceCents)
-
+        val claimedDiscount = percentOff(listPriceCents, currentPriceCents)
         val validPrices = snapshots.map { it.priceCents }.filter { it > 0 }
         val localAvg = if (validPrices.size >= 2) validPrices.average().roundToInt() else null
 
-        // Independent check 1: Amazon's own price history (Amazon Typical/Was price + local Amazon checks)
-        val amazonRefCents = when {
-            amazonTypicalPriceCents != null && amazonTypicalPriceCents > 0 && localAvg != null ->
-                ((amazonTypicalPriceCents * 0.6) + (localAvg * 0.4)).roundToInt()
-            amazonTypicalPriceCents != null && amazonTypicalPriceCents > 0 -> amazonTypicalPriceCents
-            localAvg != null -> localAvg
-            else -> null
-        }
-        val amazonDiscountPct = percentOff(amazonRefCents, currentPriceCents)
-        val amazonVerified: Boolean? = when {
-            amazonRefCents == null -> null
-            targetPriceCents != null && currentPriceCents <= targetPriceCents -> true
-            else -> amazonDiscountPct >= minDiscountPercent
-        }
-
-        // Independent check 2: CamelCamelCamel historical price
-        val hasCamelHistory = camelAvgCents != null && camelAvgCents > 0
-        val camelDiscountPct = percentOff(camelAvgCents, currentPriceCents)
-        val camelVerified: Boolean? = when {
-            !hasCamelHistory -> null
-            targetPriceCents != null && currentPriceCents <= targetPriceCents -> true
-            else -> camelDiscountPct >= minDiscountPercent
-        }
-
-        // Independent check 3: Google Search AI Mode historical price
         val hasAiHistory = aiAvgCents != null && aiAvgCents > 0
         val aiDiscountPct = percentOff(aiAvgCents, currentPriceCents)
         val aiVerified: Boolean? = when {
@@ -108,53 +74,35 @@ object DiscountVerifier {
             else -> aiDiscountPct >= minDiscountPercent
         }
 
-        val avgCandidates = buildList {
-            if (hasCamelHistory) add(camelAvgCents!! to 0.55)
-            if (amazonRefCents != null) add(amazonRefCents to 0.35)
-            if (hasAiHistory) add(aiAvgCents!! to 0.35)
-        }
-        val histAvg = if (avgCandidates.isNotEmpty()) {
-            val weightSum = avgCandidates.sumOf { it.second }
-            (avgCandidates.sumOf { it.first * it.second } / weightSum).roundToInt()
-        } else {
-            null
+        val histAvg = when {
+            hasAiHistory -> aiAvgCents
+            localAvg != null -> localAvg
+            else -> null
         }
 
         val localLow = validPrices.minOrNull() ?: currentPriceCents
         val histLow = listOfNotNull(
             localLow,
-            camelLowCents?.takeIf { it > 0 },
             aiLowCents?.takeIf { it > 0 },
         ).minOrNull() ?: currentPriceCents
         val localHigh = validPrices.maxOrNull() ?: currentPriceCents
         val histHigh = listOfNotNull(
             localHigh,
-            camelHighCents?.takeIf { it > 0 },
             aiHighCents?.takeIf { it > 0 },
-            referenceListCents,
+            listPriceCents,
         ).maxOrNull()
 
         val genuineDiscount = percentOff(histAvg, currentPriceCents)
         val hitTargetPrice = targetPriceCents != null && currentPriceCents <= targetPriceCents
 
-        val sourceParts = buildList {
-            if (amazonTypicalPriceCents != null) add("Amazon")
-            else if (validPrices.size >= 2) add("${validPrices.size} Amazon Checks")
-            if (hasCamelHistory) add("CamelCamelCamel")
-            if (hasAiHistory) add("Google AI")
+        val historySource = when {
+            hasAiHistory -> "Google AI Search"
+            localAvg != null -> "${validPrices.size} Price Checks"
+            else -> "Awaiting AI Search"
         }
-        val historySource = if (sourceParts.isNotEmpty()) sourceParts.joinToString(" + ") else "1st Check Baseline"
 
-        val hasAnyHistoryBaseline = hasCamelHistory || amazonRefCents != null || hasAiHistory
-        if (hasAnyHistoryBaseline && histAvg != null) {
-            val sourceFlags = listOfNotNull(amazonVerified, camelVerified, aiVerified)
-            val allCheckedPassed = sourceFlags.isNotEmpty() && sourceFlags.all { it }
-            val atLeastOneVerifiedAndNoneFailed = sourceFlags.any { it } && sourceFlags.none { !it }
-
-            val isGenuine = hitTargetPrice || allCheckedPassed ||
-                (atLeastOneVerifiedAndNoneFailed && genuineDiscount >= minDiscountPercent) ||
-                genuineDiscount >= minDiscountPercent
-
+        if (histAvg != null) {
+            val isGenuine = hitTargetPrice || (aiVerified == true) || (!hasAiHistory && genuineDiscount >= minDiscountPercent)
             val isAllTimeLow = currentPriceCents <= histLow && isGenuine
             val inflatedFloor = (minDiscountPercent / 2).coerceAtLeast(5)
             val isInflated = claimedDiscount >= minDiscountPercent && !isGenuine && genuineDiscount < inflatedFloor
@@ -174,9 +122,9 @@ object DiscountVerifier {
 
             val explanation = when (status) {
                 VerificationStatus.ALL_TIME_LOW ->
-                    "Verified ${genuineDiscount}% off ($historySource avg ${formatPrice(histAvg)}) • Matches or beats historical low (${formatPrice(histLow)})."
+                    "AI verified ${genuineDiscount}% off ($historySource avg ${formatPrice(histAvg)}) • Beats/matches low (${formatPrice(histLow)})."
                 VerificationStatus.GENUINE_DEAL ->
-                    "Verified ${genuineDiscount}% off vs $historySource avg (${formatPrice(histAvg)})."
+                    "AI verified ${genuineDiscount}% off vs $historySource avg (${formatPrice(histAvg)})."
                 VerificationStatus.INFLATED_LIST_PRICE ->
                     "Amazon lists ${claimedDiscount}% off, but $historySource avg is ${formatPrice(histAvg)} (only ${genuineDiscount}% real savings)."
                 VerificationStatus.REGULAR_PRICE ->
@@ -187,7 +135,7 @@ object DiscountVerifier {
             return VerifiedDealAnalysis(
                 status = status,
                 currentPriceCents = currentPriceCents,
-                listPriceCents = referenceListCents,
+                listPriceCents = listPriceCents,
                 historicalAvgCents = histAvg,
                 historicalLowCents = histLow,
                 historicalHighCents = histHigh,
@@ -197,8 +145,6 @@ object DiscountVerifier {
                 meetsThreshold = meetsThreshold,
                 explanation = explanation,
                 historySourceLabel = historySource,
-                amazonHistoryVerified = amazonVerified,
-                camelHistoryVerified = camelVerified,
                 aiSearchVerified = aiVerified,
             )
         }
@@ -207,8 +153,8 @@ object DiscountVerifier {
         return VerifiedDealAnalysis(
             status = VerificationStatus.TRACKING_BASELINE,
             currentPriceCents = currentPriceCents,
-            listPriceCents = referenceListCents,
-            historicalAvgCents = histAvg,
+            listPriceCents = listPriceCents,
+            historicalAvgCents = null,
             historicalLowCents = histLow,
             historicalHighCents = histHigh,
             claimedDiscountPercent = claimedDiscount,
@@ -216,13 +162,12 @@ object DiscountVerifier {
             sampleCount = validPrices.size,
             meetsThreshold = meetsOnFirstCheck,
             explanation = if (claimedDiscount >= minDiscountPercent) {
-                "Amazon shows ${claimedDiscount}% off; awaiting Amazon & CamelCamelCamel price history checks."
+                "Amazon lists ${claimedDiscount}% off; awaiting background Google AI Search verification."
             } else {
-                "Baseline recorded at ${formatPrice(currentPriceCents)}. Future scans will verify drops."
+                "Recorded at ${formatPrice(currentPriceCents)}; awaiting Google AI Search verification."
             },
             historySourceLabel = historySource,
-            amazonHistoryVerified = null,
-            camelHistoryVerified = null,
+            aiSearchVerified = null,
         )
     }
 

@@ -57,7 +57,7 @@ fun PriceHistoryChart(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Run a scan or check items to build Amazon price history.",
+                text = "Run a scan or check items to build tracked price history.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

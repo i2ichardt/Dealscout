@@ -2,7 +2,6 @@ package com.example
 
 import com.example.data.local.PriceSnapshotEntity
 import com.example.data.remote.AmazonDirectService
-import com.example.data.remote.CamelCamelCamelService
 import com.example.data.remote.GoogleAiModeParser
 import com.example.domain.AmazonAppNavigator
 import com.example.domain.DiscountVerifier
@@ -30,132 +29,60 @@ class DealScoutLogicTest {
     }
 
     @Test
-    fun `discount verifier sets both Amazon and Camel verification flags when both confirm`() {
-        val snapshots = listOf(
-            PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 4500, listPriceCents = 5500, recordedAtMs = 1L, source = "AMAZON"),
-            PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 4400, listPriceCents = 5500, recordedAtMs = 2L, source = "AMAZON"),
-            PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 2999, listPriceCents = 5500, recordedAtMs = 3L, source = "AMAZON"),
-        )
-
+    fun `discount verifier verifies genuine deal using Google AI Search price history`() {
         val analysis = DiscountVerifier.analyze(
-            currentPriceCents = 2999,
+            currentPriceCents = 2997,
             listPriceCents = 5500,
-            amazonTypicalPriceCents = 4500,
-            snapshots = snapshots,
+            snapshots = listOf(
+                PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 2997, listPriceCents = 5500, recordedAtMs = 1L, source = "AMAZON_SEARCH"),
+            ),
             minDiscountPercent = 25,
             verifyAgainstHistory = true,
-            camelAvgCents = 4600,
-            camelLowCents = 3100,
-            camelHighCents = 5500,
+            aiAvgCents = 4500,
+            aiLowCents = 3100,
+            aiHighCents = 5500,
         )
 
         assertTrue(analysis.meetsThreshold)
         assertEquals(VerificationStatus.ALL_TIME_LOW, analysis.status)
-        assertEquals(true, analysis.amazonHistoryVerified)
-        assertEquals(true, analysis.camelHistoryVerified)
-        assertTrue(analysis.isVerifiedByAnySource)
+        assertEquals(true, analysis.aiSearchVerified)
+        assertTrue(analysis.isVerifiedByAi)
     }
 
     @Test
-    fun `discount verifier marks inflated list price false on both Amazon and Camel`() {
-        val snapshots = listOf(
-            PriceSnapshotEntity(asin = "B00TEST123", priceCents = 3000, listPriceCents = 6000, recordedAtMs = 1L, source = "AMAZON"),
-            PriceSnapshotEntity(asin = "B00TEST123", priceCents = 3100, listPriceCents = 6000, recordedAtMs = 2L, source = "AMAZON"),
-            PriceSnapshotEntity(asin = "B00TEST123", priceCents = 2900, listPriceCents = 6000, recordedAtMs = 3L, source = "AMAZON"),
-        )
-
+    fun `discount verifier detects inflated MSRP when AI Search average shows no real drop`() {
         val analysis = DiscountVerifier.analyze(
             currentPriceCents = 2900,
             listPriceCents = 6000,
-            amazonTypicalPriceCents = 3050,
-            snapshots = snapshots,
+            snapshots = emptyList(),
             minDiscountPercent = 30,
             verifyAgainstHistory = true,
-            camelAvgCents = 3099,
-            camelLowCents = 2850,
-            camelHighCents = 4500,
+            aiAvgCents = 3099,
+            aiLowCents = 2850,
+            aiHighCents = 4500,
         )
 
         assertFalse(analysis.meetsThreshold)
         assertEquals(VerificationStatus.INFLATED_LIST_PRICE, analysis.status)
-        assertEquals(false, analysis.amazonHistoryVerified)
-        assertEquals(false, analysis.camelHistoryVerified)
-        assertFalse(analysis.isVerifiedByAnySource)
+        assertEquals(false, analysis.aiSearchVerified)
+        assertFalse(analysis.isVerifiedByAi)
     }
 
     @Test
-    fun `discount verifier handles Camel verified while Amazon history missing`() {
+    fun `discount verifier marks unverified deal with null aiSearchVerified when AI not run`() {
         val analysis = DiscountVerifier.analyze(
-            currentPriceCents = 2699,
-            listPriceCents = 5999,
-            amazonTypicalPriceCents = null,
-            snapshots = listOf(
-                PriceSnapshotEntity(asin = "B00CAMEL99", priceCents = 2699, listPriceCents = 5999, recordedAtMs = 100L, source = "AMAZON"),
-            ),
-            minDiscountPercent = 30,
-            verifyAgainstHistory = true,
-            camelAvgCents = 4499,
-            camelLowCents = 2799,
-            camelHighCents = 5999,
+            currentPriceCents = 2999,
+            listPriceCents = 4999,
+            snapshots = emptyList(),
+            minDiscountPercent = 25,
+            verifyAgainstHistory = false,
         )
 
+        assertEquals(VerificationStatus.TRACKING_BASELINE, analysis.status)
+        assertEquals(40, analysis.claimedDiscountPercent)
+        assertNull(analysis.aiSearchVerified)
+        assertFalse(analysis.isVerifiedByAi)
         assertTrue(analysis.meetsThreshold)
-        assertEquals(VerificationStatus.ALL_TIME_LOW, analysis.status)
-        assertNull(analysis.amazonHistoryVerified)
-        assertEquals(true, analysis.camelHistoryVerified)
-        assertTrue(analysis.isVerifiedByAnySource)
-    }
-
-    @Test
-    fun `isVerifiedByAnySource is true when only Amazon verifies and Camel does not`() {
-        val analysis = DiscountVerifier.analyze(
-            currentPriceCents = 2500,
-            listPriceCents = 5000,
-            amazonTypicalPriceCents = 4000,
-            snapshots = listOf(
-                PriceSnapshotEntity(asin = "B00AMZONLY", priceCents = 2500, listPriceCents = 5000, recordedAtMs = 100L, source = "AMAZON"),
-            ),
-            minDiscountPercent = 30,
-            verifyAgainstHistory = true,
-            camelAvgCents = 2800,
-            camelLowCents = 2200,
-            camelHighCents = 4500,
-        )
-
-        assertEquals(true, analysis.amazonHistoryVerified)
-        assertEquals(false, analysis.camelHistoryVerified)
-        assertTrue(analysis.isVerifiedByAnySource)
-    }
-
-    @Test
-    fun `camel product html parser extracts summary stats and chart points`() {
-        val camelHtml = """
-            <html>
-              <head><meta property="og:title" content="Wingspan Board Game" /></head>
-              <body>
-                <table>
-                  <tr><td>Current</td><td>$34.99</td></tr>
-                  <tr><td>Highest</td><td>$65.00</td></tr>
-                  <tr><td>Lowest</td><td>$29.50</td></tr>
-                  <tr><td>Average</td><td>$49.80</td></tr>
-                </table>
-                <script>
-                  var series = [[1700000000000, 49.80], [1705000000000, 34.99]];
-                </script>
-              </body>
-            </html>
-        """.trimIndent()
-
-        val camel = CamelCamelCamelService(AmazonDirectService.defaultOkHttpClient())
-        val parsed = camel.parseCamelProductHtml(camelHtml, "B07YQ641NQ")
-
-        assertNotNull(parsed)
-        assertEquals("Wingspan Board Game", parsed!!.title)
-        assertEquals(3499, parsed.currentPriceCents)
-        assertEquals(6500, parsed.highestPriceCents)
-        assertEquals(2950, parsed.lowestPriceCents)
-        assertEquals(4980, parsed.averagePriceCents)
-        assertEquals(2, parsed.historyPoints.size)
     }
 
     @Test
@@ -226,24 +153,5 @@ class DealScoutLogicTest {
         assertEquals(4625, parsed!!.averagePriceCents)
         assertEquals(2750, parsed.lowestPriceCents)
         assertEquals(5999, parsed.highestPriceCents)
-    }
-
-    @Test
-    fun `discount verifier sets aiSearchVerified and isVerifiedByAnySource when AI history confirms deal`() {
-        val analysis = DiscountVerifier.analyze(
-            currentPriceCents = 2997,
-            listPriceCents = 5500,
-            amazonTypicalPriceCents = null,
-            snapshots = emptyList(),
-            minDiscountPercent = 25,
-            verifyAgainstHistory = true,
-            aiAvgCents = 4450,
-            aiLowCents = 2499,
-            aiHighCents = 5499,
-        )
-
-        assertEquals(true, analysis.aiSearchVerified)
-        assertTrue(analysis.isVerifiedByAnySource)
-        assertTrue(analysis.meetsThreshold)
     }
 }

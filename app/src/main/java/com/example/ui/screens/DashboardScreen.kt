@@ -79,10 +79,10 @@ fun DashboardScreen(
     watchedQueries: List<WatchedQueryEntity>,
     settings: UserSettings,
     dashboardState: DashboardActionState,
-    onlySourceVerified: Boolean,
+    onlyAiVerified: Boolean,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
-    onToggleOnlySourceVerified: (Boolean) -> Unit,
+    onToggleOnlyAiVerified: (Boolean) -> Unit,
     onScanNow: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTrackDialog: () -> Unit,
@@ -103,14 +103,14 @@ fun DashboardScreen(
                 it.analysis.status == VerificationStatus.ALL_TIME_LOW
         }
     }
-    val sourceVerifiedCount = remember(trackedItems) {
-        trackedItems.count { it.analysis.isVerifiedByAnySource }
+    val aiVerifiedCount = remember(trackedItems) {
+        trackedItems.count { it.analysis.isVerifiedByAi }
     }
     val activeAlertCount = remember(trackedItems) {
         trackedItems.count { it.item.isAlertActive }
     }
 
-    val filteredItems = remember(trackedItems, activeFilter, selectedCategory, onlySourceVerified) {
+    val filteredItems = remember(trackedItems, activeFilter, selectedCategory, onlyAiVerified) {
         trackedItems.filter { entry ->
             val matchesStatus = when (activeFilter) {
                 DashboardFilter.ALL -> true
@@ -119,8 +119,8 @@ fun DashboardScreen(
             }
             val matchesCat = selectedCategory == null ||
                 entry.item.categoryQuery.equals(selectedCategory, ignoreCase = true)
-            val matchesSourceVerified = !onlySourceVerified || entry.analysis.isVerifiedByAnySource
-            matchesStatus && matchesCat && matchesSourceVerified
+            val matchesAiVerified = !onlyAiVerified || entry.analysis.isVerifiedByAi
+            matchesStatus && matchesCat && matchesAiVerified
         }
     }
 
@@ -171,7 +171,7 @@ fun DashboardScreen(
                         .joinToString(", ") { it.label }
                         .ifBlank { "No categories selected" },
                     lastScanMs = settings.lastBackgroundScanMs,
-                    onlySourceVerified = onlySourceVerified,
+                    onlyAiVerified = onlyAiVerified,
                     isScanning = dashboardState.isScanning,
                     timeFormat = timeFmt,
                     onScanNow = onScanNow,
@@ -258,17 +258,17 @@ fun DashboardScreen(
                     }
 
                     FilterChip(
-                        selected = onlySourceVerified,
-                        onClick = { onToggleOnlySourceVerified(!onlySourceVerified) },
+                        selected = onlyAiVerified,
+                        onClick = { onToggleOnlyAiVerified(!onlyAiVerified) },
                         leadingIcon = {
                             Icon(
-                                imageVector = if (onlySourceVerified) Icons.Filled.Check else Icons.Filled.VerifiedUser,
+                                imageVector = if (onlyAiVerified) Icons.Filled.Check else Icons.Filled.VerifiedUser,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
                         },
                         label = {
-                            Text("Verified by 1+ Source ($sourceVerifiedCount)")
+                            Text("AI Verified Only ($aiVerifiedCount)")
                         },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -323,7 +323,7 @@ fun DashboardScreen(
                         onClearFilters = {
                             activeFilter = DashboardFilter.ALL
                             selectedCategory = null
-                            onToggleOnlySourceVerified(false)
+                            onToggleOnlyAiVerified(false)
                         },
                     )
                 }
@@ -416,7 +416,7 @@ private fun HeroBannerCard(
     minDiscountPercent: Int,
     activeCategoriesLabel: String,
     lastScanMs: Long,
-    onlySourceVerified: Boolean,
+    onlyAiVerified: Boolean,
     isScanning: Boolean,
     timeFormat: SimpleDateFormat,
     onScanNow: () -> Unit,
@@ -462,8 +462,8 @@ private fun HeroBannerCard(
                 Text(
                     text = if (lastScanMs > 0L) {
                         "Categories: $activeCategoriesLabel • Last scan ${timeFormat.format(Date(lastScanMs))}"
-                    } else if (onlySourceVerified) {
-                        "Categories: $activeCategoriesLabel • Verifies deals via Amazon & CamelCamelCamel"
+                    } else if (onlyAiVerified) {
+                        "Categories: $activeCategoriesLabel • Auto-verifies deals via Google AI Search"
                     } else {
                         "Categories: $activeCategoriesLabel • Shows all ${minDiscountPercent}%+ Amazon deals (unverified)"
                     },
@@ -625,9 +625,9 @@ private fun EmptyDashboardCard(
             )
             Text(
                 text = if (hasAnyItems) {
-                    "Reset your dashboard filters or run Scan Amazon again."
+                    "Reset your dashboard filters or wait for AI Search verification."
                 } else {
-                    "Tap Scan Amazon to search your Settings categories for deals at your target % off, then verify each sale against Amazon price history and CamelCamelCamel."
+                    "Tap Scan Amazon to search your Settings categories for deals at your target % off, and use AI Verified Only to auto-verify each deal via Google AI Search."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

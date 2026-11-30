@@ -19,7 +19,6 @@ data class AmazonProductListing(
     val imageUrl: String?,
     val currentPriceCents: Int,
     val listPriceCents: Int?,
-    val amazonTypicalPriceCents: Int?,
     val rating: Float?,
     val reviewCount: Int?,
     val dealBadge: String?,
@@ -257,11 +256,6 @@ class AmazonDirectService(
 
             if (currentPriceCents == null || currentPriceCents <= 0) continue
 
-            val typicalPriceCents = extractFirstGroup(
-                block,
-                listOf(Regex("""Typical(?:\s+price)?:\s*<[^>]+>\s*(\$[\d,]+\.\d{2})""", RegexOption.IGNORE_CASE)),
-            )?.let(::parsePriceCents)
-
             val rating = extractFirstGroup(
                 block,
                 listOf(Regex("""(\d\.\d)\s+out of\s+5\s+stars""")),
@@ -287,7 +281,6 @@ class AmazonDirectService(
                     imageUrl = imageUrl,
                     currentPriceCents = currentPriceCents,
                     listPriceCents = listPriceCents,
-                    amazonTypicalPriceCents = typicalPriceCents ?: listPriceCents,
                     rating = rating,
                     reviewCount = reviewCount,
                     dealBadge = dealBadge,
@@ -345,18 +338,6 @@ class AmazonDirectService(
             ),
         )?.let(::parsePriceCents)
 
-        val typicalPriceCents = extractFirstGroup(
-            html,
-            listOf(
-                Regex("""Typical(?:\s+price)?:\s*(?:<[^>]+>\s*)*(\$[\d,]+\.\d{2})""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)),
-                Regex("""Was:\s*(?:<[^>]+>\s*)*(\$[\d,]+\.\d{2})""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)),
-                Regex(""""medianPrice":\s*([\d.]+)"""),
-                Regex(""""typicalPrice":\s*([\d.]+)"""),
-            ),
-        )?.let { raw ->
-            if (raw.startsWith("$")) parsePriceCents(raw) else raw.toDoubleOrNull()?.let { (it * 100).roundToInt() }
-        }
-
         val rating = extractFirstGroup(
             html,
             listOf(Regex("""(\d\.\d)\s+out of\s+5\s+stars""")),
@@ -382,7 +363,6 @@ class AmazonDirectService(
             imageUrl = imageUrl,
             currentPriceCents = currentPriceCents,
             listPriceCents = listPriceCents,
-            amazonTypicalPriceCents = typicalPriceCents ?: listPriceCents,
             rating = rating,
             reviewCount = reviewCount,
             dealBadge = dealBadge,

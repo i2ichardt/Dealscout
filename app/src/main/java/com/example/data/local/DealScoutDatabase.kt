@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
         WatchedQueryEntity::class,
         AlertEventEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class DealScoutDatabase : RoomDatabase() {

@@ -10,6 +10,7 @@ import com.example.data.local.UserSettings
 import com.example.data.local.WatchedQueryEntity
 import com.example.data.remote.AmazonFetchResult
 import com.example.data.remote.AmazonProductListing
+import com.example.data.remote.GoogleAiFetchOutcome
 import com.example.data.remote.GoogleAiModeSearchResult
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.worker.PriceMonitorWorker
@@ -65,11 +66,16 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     private val _monitorLookupState = MutableStateFlow(MonitorLookupState())
     val monitorLookupState: StateFlow<MonitorLookupState> = _monitorLookupState.asStateFlow()
 
-    private val _onlySourceVerified = MutableStateFlow(false)
-    val onlySourceVerified: StateFlow<Boolean> = _onlySourceVerified.asStateFlow()
+    private val _onlyAiVerified = MutableStateFlow(false)
+    val onlyAiVerified: StateFlow<Boolean> = _onlyAiVerified.asStateFlow()
 
-    fun setOnlySourceVerified(enabled: Boolean) {
-        _onlySourceVerified.value = enabled
+    fun setOnlyAiVerified(enabled: Boolean) {
+        _onlyAiVerified.value = enabled
+        if (enabled && !_dashboardState.value.isScanning &&
+            trackedItems.value.any { it.item.aiLastFetchedAtMs == null }
+        ) {
+            verifyUnverifiedItemsInBackground()
+        }
     }
 
     fun updateMonitorLookupQuery(query: String) {
@@ -115,20 +121,54 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun refreshCamelHistoryForItem(asin: String) {
+    fun verifyItemWithAiSearch(asin: String) {
+        if (_dashboardState.value.isScanning) return
         viewModelScope.launch {
-            when (val res = repository.enrichItemWithCamelHistory(asin)) {
-                is AmazonFetchResult.Success -> {
+            _dashboardState.update { it.copy(isScanning = true, statusMessage = null) }
+            when (val outcome = repository.verifyItemWithAiSearch(asin)) {
+                is GoogleAiFetchOutcome.Success -> {
                     _dashboardState.update {
-                        it.copy(statusMessage = "Updated CamelCamelCamel price history for $asin.")
+                        it.copy(
+                            isScanning = false,
+                            statusMessage = "AI Search verified price history for $asin.",
+                        )
                     }
                 }
-                is AmazonFetchResult.CaptchaRequired -> {
-                    _dashboardState.update { it.copy(captchaUrl = res.url) }
+                is GoogleAiFetchOutcome.InteractiveAuthRequired -> {
+                    _dashboardState.update {
+                        it.copy(
+                            isScanning = false,
+                            aiModeSearchAsin = asin,
+                            statusMessage = "Complete Google check once to continue AI Search.",
+                        )
+                    }
                 }
-                is AmazonFetchResult.Error -> {
-                    _dashboardState.update { it.copy(statusMessage = res.message) }
+                is GoogleAiFetchOutcome.Error -> {
+                    _dashboardState.update {
+                        it.copy(isScanning = false, statusMessage = outcome.message)
+                    }
                 }
+            }
+        }
+    }
+
+    private fun verifyUnverifiedItemsInBackground() {
+        if (_dashboardState.value.isScanning) return
+        viewModelScope.launch {
+            _dashboardState.update { it.copy(isScanning = true) }
+            val summary = repository.verifyUnverifiedItemsWithAi()
+            _dashboardState.update {
+                it.copy(
+                    isScanning = false,
+                    aiModeSearchAsin = summary.aiAuthAsin ?: it.aiModeSearchAsin,
+                    statusMessage = if (summary.aiAuthAsin != null) {
+                        "Complete Google AI Mode verification to continue."
+                    } else if (summary.scannedItems > 0) {
+                        "AI Search verified ${summary.scannedItems} item(s) in background."
+                    } else {
+                        it.statusMessage
+                    },
+                )
             }
         }
     }
@@ -160,7 +200,7 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun runManualScan(verifyHistory: Boolean = _onlySourceVerified.value) {
+    fun runManualScan(verifyHistory: Boolean = _onlyAiVerified.value) {
         if (_dashboardState.value.isScanning) return
         viewModelScope.launch {
             _dashboardState.update { it.copy(isScanning = true, statusMessage = null) }
@@ -176,12 +216,20 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                         statusMessage = "Verification needed to complete Amazon scan.",
                     )
                 }
+            } else if (summary.aiAuthAsin != null) {
+                _dashboardState.update {
+                    it.copy(
+                        isScanning = false,
+                        aiModeSearchAsin = summary.aiAuthAsin,
+                        statusMessage = "Sign in or verify Google AI Mode to finish scan.",
+                    )
+                }
             } else {
                 val msg = if (verifyHistory) {
-                    "Scanned & verified ${summary.scannedItems} item(s) across ${summary.scannedQueries} category(s). " +
+                    "Scanned & AI-verified ${summary.scannedItems} item(s) across ${summary.scannedQueries} category(s). " +
                         "${summary.alertsTriggered} new alert(s)."
                 } else {
-                    "Found ${summary.scannedItems} deal(s) across ${summary.scannedQueries} category(s) without history verification."
+                    "Found ${summary.scannedItems} deal(s) across ${summary.scannedQueries} category(s) without verification."
                 }
                 _dashboardState.update {
                     it.copy(isScanning = false, statusMessage = msg)

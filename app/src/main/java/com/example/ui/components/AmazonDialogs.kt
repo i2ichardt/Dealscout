@@ -143,7 +143,7 @@ fun ItemTrendBottomSheet(
     defaultMinDiscount: Int,
     onDismiss: () -> Unit,
     onOpenAmazon: () -> Unit,
-    onRefreshCamelHistory: () -> Unit,
+    onAutoVerifyAiSearch: () -> Unit,
     onOpenGoogleAiModeSearch: () -> Unit,
     onToggleAlert: (Boolean) -> Unit,
     onUpdateThreshold: (Double?, Int?) -> Unit,
@@ -234,18 +234,10 @@ fun ItemTrendBottomSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            OutlinedButton(
-                onClick = onRefreshCamelHistory,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("refresh_camel_history_button"),
-            ) {
-                Text("Sync CamelCamelCamel Price History")
-            }
-
             GoogleAiModeCard(
                 item = tracked.item,
                 aiVerified = tracked.analysis.aiSearchVerified,
+                onAutoVerifyAiSearch = onAutoVerifyAiSearch,
                 onOpenGoogleAiModeSearch = onOpenGoogleAiModeSearch,
             )
 
@@ -321,6 +313,7 @@ fun ItemTrendBottomSheet(
 private fun GoogleAiModeCard(
     item: TrackedItemEntity,
     aiVerified: Boolean?,
+    onAutoVerifyAiSearch: () -> Unit,
     onOpenGoogleAiModeSearch: () -> Unit,
 ) {
     Card(
@@ -349,7 +342,7 @@ private fun GoogleAiModeCard(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Google Search AI Mode",
+                        text = "Google AI Price History",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -370,7 +363,7 @@ private fun GoogleAiModeCard(
             }
 
             Text(
-                text = "Runs a Google.com AI Mode search asking for structured JSON price history and parses the answer automatically.",
+                text = "Automatically searches Google AI Mode in the background for historical average/low prices and verifies the deal.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -380,7 +373,7 @@ private fun GoogleAiModeCard(
                 val lowStr = item.aiLowPriceCents?.let(DiscountVerifier::formatPrice) ?: "—"
                 val highStr = item.aiHighPriceCents?.let(DiscountVerifier::formatPrice) ?: "—"
                 Text(
-                    text = "AI Search Avg $avgStr • Low $lowStr • High $highStr",
+                    text = "AI Avg $avgStr • Low $lowStr • High $highStr",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -394,13 +387,26 @@ private fun GoogleAiModeCard(
                 }
             }
 
-            OutlinedButton(
-                onClick = onOpenGoogleAiModeSearch,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ai_price_history_button"),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(if (item.aiAvgPriceCents != null) "Re-run Google AI Mode Search" else "Search Google AI Mode History")
+                Button(
+                    onClick = onAutoVerifyAiSearch,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("auto_verify_ai_button"),
+                ) {
+                    Text("Auto-Verify AI")
+                }
+                OutlinedButton(
+                    onClick = onOpenGoogleAiModeSearch,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_price_history_button"),
+                ) {
+                    Text("Open WebView")
+                }
             }
         }
     }
