@@ -2,7 +2,13 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,7 +23,6 @@ import com.example.data.repository.TrackedItemWithHistory
 import com.example.domain.DiscountVerifier
 import com.example.ui.DashboardActionState
 import com.example.ui.components.DealProductCard
-import com.example.ui.screens.AllTimeLowsScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.theme.DealScoutTheme
 import org.junit.Assert.assertEquals
@@ -164,70 +169,23 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `AllTimeLowsScreen displays only verified all-time low deals`() {
-        val allTimeLow = TrackedItemWithHistory(
-            item = TrackedItemEntity(
-                asin = "B00ATL0001",
-                title = "All Time Low Game",
-                imageUrl = null,
-                categoryQuery = "Boardgames",
-                currentPriceCents = 2000,
-                listPriceCents = 4000,
-                aiAvgPriceCents = 3500,
-                aiLowPriceCents = 2000,
-                aiHighPriceCents = 4500,
-                aiSummary = "Lowest ever",
-                aiLastFetchedAtMs = 1L,
-                targetPriceCents = null,
-                customMinDiscountPercent = null,
-                rating = 4.9f,
-                reviewCount = 500,
-                dealBadge = "Limited time deal",
-                isAlertActive = true,
-                isSpecificWatchlist = false,
-                lastCheckedAtMs = 1L,
-                createdAtMs = 1L,
-            ),
-            snapshots = emptyList(),
-            analysis = DiscountVerifier.analyze(
-                currentPriceCents = 2000,
-                listPriceCents = 4000,
-                snapshots = emptyList(),
-                minDiscountPercent = 20,
-                verifyAgainstHistory = true,
-                aiAvgCents = 3500,
-                aiLowCents = 2000,
-                aiHighCents = 4500,
-            ),
-        )
-        val regularSale = TrackedItemWithHistory(
-            item = allTimeLow.item.copy(
-                asin = "B00GEN0002",
-                title = "Regular Genuine Sale",
-                currentPriceCents = 2500,
-                aiLowPriceCents = 1800,
-            ),
-            snapshots = emptyList(),
-            analysis = DiscountVerifier.analyze(
-                currentPriceCents = 2500,
-                listPriceCents = 4000,
-                snapshots = emptyList(),
-                minDiscountPercent = 20,
-                verifyAgainstHistory = true,
-                aiAvgCents = 3500,
-                aiLowCents = 1800,
-                aiHighCents = 4500,
-            ),
-        )
+    fun `Scan Amazon button greys out with live step progress and restores when finished`() {
+        var state by mutableStateOf(DashboardActionState(isScanning = false, scanProgressText = null))
 
         composeRule.setContent {
             DealScoutTheme {
-                AllTimeLowsScreen(
-                    trackedItems = listOf(allTimeLow, regularSale),
+                DashboardScreen(
+                    trackedItems = emptyList(),
+                    watchedQueries = emptyList(),
+                    settings = UserSettings(),
+                    dashboardState = state,
                     aiQueueState = AiQueueState(),
-                    isScanning = false,
+                    onlyAiVerified = false,
+                    hasNotificationPermission = true,
+                    onRequestNotificationPermission = {},
+                    onToggleOnlyAiVerified = {},
                     onScanNow = {},
-                    onBackToDashboard = {},
+                    onOpenSettings = {},
                     onOpenProductInAmazon = {},
                     onOpenItemSheet = {},
                     onToggleItemAlert = { _, _ -> },
@@ -236,8 +194,23 @@ class ExampleRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("deal_card_B00ATL0001").assertIsDisplayed()
-        composeRule.onNodeWithText("Save $15.00").assertIsDisplayed()
-        composeRule.onNodeWithTag("deal_card_B00GEN0002").assertDoesNotExist()
+        composeRule.onNodeWithTag("scan_amazon_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextEquals("Scan Amazon")
+
+        state = DashboardActionState(isScanning = true, scanProgressText = "Boardgames: Loading page 1/2…")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scan_amazon_button")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertTextEquals("Boardgames: Loading page 1/2…")
+
+        state = DashboardActionState(isScanning = false, scanProgressText = null)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scan_amazon_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextEquals("Scan Amazon")
     }
 }

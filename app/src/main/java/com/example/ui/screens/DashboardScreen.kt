@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.UserSettings
@@ -189,6 +190,7 @@ fun DashboardScreen(
                     lastScanMs = settings.lastBackgroundScanMs,
                     onlyAiVerified = onlyAiVerified,
                     isScanning = dashboardState.isScanning,
+                    scanProgressText = dashboardState.scanProgressText,
                     timeFormat = timeFmt,
                     onScanNow = onScanNow,
                 )
@@ -407,6 +409,7 @@ private fun HeroBannerCard(
     lastScanMs: Long,
     onlyAiVerified: Boolean,
     isScanning: Boolean,
+    scanProgressText: String?,
     timeFormat: SimpleDateFormat,
     onScanNow: () -> Unit,
 ) {
@@ -475,6 +478,8 @@ private fun HeroBannerCard(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF10B981),
                         contentColor = Color(0xFF04261D),
+                        disabledContainerColor = Color(0xFF475569),
+                        disabledContentColor = Color.White.copy(alpha = 0.92f),
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -484,10 +489,16 @@ private fun HeroBannerCard(
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = Color(0xFF04261D),
+                            color = Color.White.copy(alpha = 0.92f),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.scanning_amazon))
+                        Text(
+                            text = scanProgressText?.takeIf { it.isNotBlank() }
+                                ?: stringResource(R.string.scanning_amazon),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     } else {
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))

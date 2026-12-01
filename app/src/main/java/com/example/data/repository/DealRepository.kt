@@ -410,6 +410,7 @@ class DealRepository(
     suspend fun runFullDealScan(
         sendNotifications: Boolean,
         verifyHistory: Boolean? = null,
+        onProgress: (String) -> Unit = {},
     ): ScanSummary {
         val settings = settingsRepo.getSettingsOnce()
         val shouldVerify = verifyHistory ?: settings.verifyAgainstHistory
@@ -425,7 +426,8 @@ class DealRepository(
         val now = System.currentTimeMillis()
         val aiRefreshWindowMs = 12 * 60 * 60 * 1000L
 
-        for (item in trackedItems) {
+        trackedItems.forEachIndexed { idx, item ->
+            onProgress("Checking watchlist (${idx + 1}/${trackedItems.size})…")
             when (val res = amazonService.fetchProductPage(item.asin, item.categoryQuery)) {
                 is AmazonFetchResult.CaptchaRequired -> {
                     return ScanSummary(scannedItems, scannedQueries, alertsTriggered, captchaUrl = res.url)
@@ -491,8 +493,17 @@ class DealRepository(
         var captchaUrlNeeded: String? = null
         val backfillQueue = mutableListOf<TrackedItemEntity>()
         val pagesPerQuery = ((settings.maxResultsPerQuery + 15) / 16).coerceIn(1, 5)
-        for (wq in activeQueries) {
-            when (val res = amazonService.searchDeals(wq.query, settings.minDiscountPercent, filterByDiscountOnAmazon = true, maxPages = pagesPerQuery)) {
+        for ((qIdx, wq) in activeQueries.withIndex()) {
+            onProgress("Scanning ${wq.label} (${qIdx + 1}/${activeQueries.size})…")
+            when (
+                val res = amazonService.searchDeals(
+                    query = wq.query,
+                    minDiscountPercent = settings.minDiscountPercent,
+                    filterByDiscountOnAmazon = true,
+                    maxPages = pagesPerQuery,
+                    onProgress = { step -> onProgress("${wq.label}: $step") },
+                )
+            ) {
                 is AmazonFetchResult.CaptchaRequired -> {
                     if (captchaUrlNeeded == null) {
                         captchaUrlNeeded = res.url
@@ -505,6 +516,7 @@ class DealRepository(
                 is AmazonFetchResult.Success -> {
                     scannedQueries++
                     var dealMatches = 0
+                    onProgress("${wq.label}: Checking ${res.data.size} results…")
 
                     val primaryDeals = res.data.filter { listing ->
                         val ref = listing.listPriceCents
@@ -646,7 +658,7 @@ class DealRepository(
         }
 
         if (backfillQueue.isNotEmpty()) {
-            backfillMissingProductDetails(backfillQueue)
+            backfillMissingProductDetails(backfillQueue, onProgress)
         }
 
         settingsRepo.updateLastBackgroundScan(now)
@@ -659,13 +671,21 @@ class DealRepository(
         )
     }
 
-    private suspend fun backfillMissingProductDetails(items: List<TrackedItemEntity>) = coroutineScope {
+    private suspend fun backfillMissingProductDetails(
+        items: List<TrackedItemEntity>,
+        onProgress: (String) -> Unit = {},
+    ) = coroutineScope {
+        val uniqueItems = items.distinctBy { it.asin }
+        val completed = java.util.concurrent.atomic.AtomicInteger(0)
+        onProgress("Loading ${uniqueItems.size} product photo(s)…")
         val semaphore = Semaphore(2)
-        items.distinctBy { it.asin }.map { item ->
+        uniqueItems.map { item ->
             async {
                 semaphore.withPermit {
                     delay(120L)
                     val prodRes = amazonService.fetchProductImageAndPartialDetails(item.asin, item.categoryQuery)
+                    val done = completed.incrementAndGet()
+                    onProgress("Loading photos ($done/${uniqueItems.size})…")
                     if (prodRes is AmazonFetchResult.Success) {
                         val listing = prodRes.data ?: return@withPermit
                         val dpImage = AmazonDirectService.normalizeImageUrl(listing.imageUrl)

@@ -159,6 +159,7 @@ class AmazonDirectService(
         minDiscountPercent: Int,
         filterByDiscountOnAmazon: Boolean = true,
         maxPages: Int = 1,
+        onProgress: (String) -> Unit = {},
     ): AmazonFetchResult<List<AmazonProductListing>> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim().ifBlank { "board games" }
         val encoded = URLEncoder.encode(cleanQuery, StandardCharsets.UTF_8.name())
@@ -172,10 +173,12 @@ class AmazonDirectService(
         var lastError: AmazonFetchResult.Error? = null
 
         for (page in 1..totalPages) {
+            onProgress("Loading page $page/$totalPages…")
             val pageUrl = if (page == 1) activeBaseUrl else "$activeBaseUrl&page=$page"
             when (val pageResult = executeGet(pageUrl)) {
                 is AmazonFetchResult.CaptchaRequired -> {
                     if (page == 1 && usePctFilter && activeBaseUrl != fallbackBaseUrl) {
+                        onProgress("Retrying unfiltered page 1…")
                         when (val fallbackResult = executeGet(fallbackBaseUrl)) {
                             is AmazonFetchResult.Success -> {
                                 activeBaseUrl = fallbackBaseUrl
@@ -204,6 +207,7 @@ class AmazonDirectService(
                 }
                 is AmazonFetchResult.Error -> {
                     if (page == 1 && usePctFilter && activeBaseUrl != fallbackBaseUrl) {
+                        onProgress("Retrying unfiltered page 1…")
                         when (val fallbackResult = executeGet(fallbackBaseUrl)) {
                             is AmazonFetchResult.Success -> {
                                 activeBaseUrl = fallbackBaseUrl
@@ -227,6 +231,7 @@ class AmazonDirectService(
                 is AmazonFetchResult.Success -> {
                     var parsed = parseSearchHtml(pageResult.data, cleanQuery)
                     if (page == 1 && usePctFilter && activeBaseUrl != fallbackBaseUrl && parsed.size < 4) {
+                        onProgress("Expanding unfiltered search…")
                         when (val fallbackResult = executeGet(fallbackBaseUrl)) {
                             is AmazonFetchResult.Success -> {
                                 val broadParsed = parseSearchHtml(fallbackResult.data, cleanQuery)

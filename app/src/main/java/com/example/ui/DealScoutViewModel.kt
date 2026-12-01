@@ -34,6 +34,7 @@ data class MonitorLookupState(
 
 data class DashboardActionState(
     val isScanning: Boolean = false,
+    val scanProgressText: String? = null,
     val isAddingItem: Boolean = false,
     val statusMessage: String? = null,
     val captchaUrl: String? = null,
@@ -226,16 +227,26 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     fun runManualScan() {
         if (_dashboardState.value.isScanning) return
         viewModelScope.launch {
-            _dashboardState.update { it.copy(isScanning = true, statusMessage = null) }
+            _dashboardState.update {
+                it.copy(
+                    isScanning = true,
+                    scanProgressText = "Preparing Amazon scan…",
+                    statusMessage = null,
+                )
+            }
             val autoVerifyEnabled = settings.value.verifyAgainstHistory || _onlyAiVerified.value
             val summary = repository.runFullDealScan(
                 sendNotifications = !autoVerifyEnabled,
                 verifyHistory = false,
+                onProgress = { step ->
+                    _dashboardState.update { it.copy(scanProgressText = step) }
+                },
             )
             if (summary.captchaUrl != null) {
                 _dashboardState.update {
                     it.copy(
                         isScanning = false,
+                        scanProgressText = null,
                         captchaUrl = summary.captchaUrl,
                         statusMessage = "Verification needed to complete Amazon scan.",
                     )
@@ -244,6 +255,7 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                 _dashboardState.update {
                     it.copy(
                         isScanning = false,
+                        scanProgressText = null,
                         statusMessage = summary.errorMessage,
                     )
                 }
@@ -256,7 +268,7 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                     "Found ${summary.scannedItems} deal(s) across ${summary.scannedQueries} category(s)."
                 }
                 _dashboardState.update {
-                    it.copy(isScanning = false, statusMessage = msg)
+                    it.copy(isScanning = false, scanProgressText = null, statusMessage = msg)
                 }
                 if (autoVerifyEnabled) {
                     verifyUnverifiedItemsInBackground()

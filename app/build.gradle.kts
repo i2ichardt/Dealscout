@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.dealscout.k7m2xp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "11.0"
+    versionCode = 13
+    versionName = "12.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
