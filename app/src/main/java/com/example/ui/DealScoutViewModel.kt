@@ -75,6 +75,8 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     val onlyAiVerified: StateFlow<Boolean> = _onlyAiVerified.asStateFlow()
 
     private var autoVerifyJob: Job? = null
+    @Volatile
+    private var rescanAiRequested: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -167,23 +169,30 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun verifyUnverifiedItemsInBackground() {
-        if (autoVerifyJob?.isActive == true) return
+        if (autoVerifyJob?.isActive == true) {
+            rescanAiRequested = true
+            return
+        }
         autoVerifyJob = viewModelScope.launch {
-            val summary = repository.verifyUnverifiedItemsWithAi()
-            _dashboardState.update {
-                it.copy(
-                    aiModeSearchAsin = summary.aiAuthAsin ?: it.aiModeSearchAsin,
-                    statusMessage = if (summary.aiAuthAsin != null) {
-                        "Complete Google AI Mode verification to continue."
-                    } else if (summary.scannedItems > 0) {
-                        "AI Search verified ${summary.scannedItems} item(s) in background."
-                    } else if (!summary.errorMessage.isNullOrBlank()) {
-                        summary.errorMessage
-                    } else {
-                        it.statusMessage
-                    },
-                )
-            }
+            do {
+                rescanAiRequested = false
+                val summary = repository.verifyUnverifiedItemsWithAi()
+                _dashboardState.update {
+                    it.copy(
+                        aiModeSearchAsin = summary.aiAuthAsin ?: it.aiModeSearchAsin,
+                        statusMessage = if (summary.aiAuthAsin != null) {
+                            "Complete Google AI Mode verification to continue."
+                        } else if (summary.scannedItems > 0) {
+                            "AI Search verified ${summary.scannedItems} item(s) in background."
+                        } else if (!summary.errorMessage.isNullOrBlank()) {
+                            summary.errorMessage
+                        } else {
+                            it.statusMessage
+                        },
+                    )
+                }
+                if (summary.aiAuthAsin != null) break
+            } while (rescanAiRequested)
         }
     }
 
@@ -231,9 +240,18 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                         statusMessage = "Verification needed to complete Amazon scan.",
                     )
                 }
+            } else if (!summary.errorMessage.isNullOrBlank() && summary.scannedItems == 0) {
+                _dashboardState.update {
+                    it.copy(
+                        isScanning = false,
+                        statusMessage = summary.errorMessage,
+                    )
+                }
             } else {
                 val msg = if (autoVerifyEnabled && summary.scannedItems > 0) {
                     "Found ${summary.scannedItems} item(s) across ${summary.scannedQueries} category(s). Auto-verifying with Google AI Search..."
+                } else if (summary.scannedQueries == 0) {
+                    "Enable at least one category in Settings to scan Amazon."
                 } else {
                     "Found ${summary.scannedItems} deal(s) across ${summary.scannedQueries} category(s)."
                 }

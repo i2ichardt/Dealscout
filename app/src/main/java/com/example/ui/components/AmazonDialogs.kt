@@ -231,6 +231,45 @@ fun ItemTrendBottomSheet(
                 )
             }
 
+            val savingsCents = tracked.analysis.savingsFromAverageCents
+            if (savingsCents != null) {
+                Surface(
+                    color = if (savingsCents > 0) {
+                        VerifiedEmerald.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("item_savings_from_avg"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Savings vs. Avg Price",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (savingsCents > 0) VerifiedEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = if (savingsCents > 0) {
+                                "${DiscountVerifier.formatPrice(savingsCents)} (${tracked.analysis.genuineDiscountPercent}% off)"
+                            } else {
+                                "$0.00 (at or above avg)"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (savingsCents > 0) VerifiedEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
             Text(
                 text = tracked.analysis.explanation,
                 style = MaterialTheme.typography.bodySmall,
@@ -482,6 +521,7 @@ fun AmazonCaptchaWebViewDialog(
                                 }
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
+                                settings.userAgentString = com.example.data.remote.AmazonDirectService.MOBILE_USER_AGENT
                                 webViewClient = object : WebViewClient() {
                                     override fun onPageFinished(view: WebView?, pageUrl: String?) {
                                         super.onPageFinished(view, pageUrl)

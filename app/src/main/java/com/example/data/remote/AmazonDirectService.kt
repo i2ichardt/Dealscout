@@ -2,12 +2,15 @@ package com.example.data.remote
 
 import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
@@ -137,10 +140,12 @@ class AmazonDirectService(
                 lower.contains("white-pixel") ||
                 lower.contains("_1x1") ||
                 lower.contains("1x1_") ||
-                lower.contains("1x1.") ||
+                lower.contains("/1x1.") ||
+                lower.contains("-1x1.") ||
                 lower.contains("spinner") ||
                 lower.contains("/images/g/") ||
                 lower.contains("/images/s/") ||
+                lower.contains(".svg") ||
                 lower.endsWith(".gif")
             ) {
                 return null
@@ -158,21 +163,39 @@ class AmazonDirectService(
         val cleanQuery = query.trim().ifBlank { "board games" }
         val encoded = URLEncoder.encode(cleanQuery, StandardCharsets.UTF_8.name())
         val usePctFilter = filterByDiscountOnAmazon && minDiscountPercent >= 5
-        val baseUrl = if (usePctFilter) {
-            "$BASE_URL/s?k=$encoded&pct-off=${minDiscountPercent.coerceIn(5, 90)}-99"
-        } else {
-            "$BASE_URL/s?k=$encoded"
-        }
+        val pctUrl = "$BASE_URL/s?k=$encoded&pct-off=${minDiscountPercent.coerceIn(5, 90)}-99"
         val fallbackBaseUrl = "$BASE_URL/s?k=$encoded"
 
         val totalPages = maxPages.coerceIn(1, 5)
         val combined = LinkedHashMap<String, AmazonProductListing>()
-        var activeBaseUrl = baseUrl
+        var activeBaseUrl = if (usePctFilter) pctUrl else fallbackBaseUrl
+        var lastError: AmazonFetchResult.Error? = null
 
         for (page in 1..totalPages) {
             val pageUrl = if (page == 1) activeBaseUrl else "$activeBaseUrl&page=$page"
             when (val pageResult = executeGet(pageUrl)) {
                 is AmazonFetchResult.CaptchaRequired -> {
+                    if (page == 1 && usePctFilter && activeBaseUrl != fallbackBaseUrl) {
+                        when (val fallbackResult = executeGet(fallbackBaseUrl)) {
+                            is AmazonFetchResult.Success -> {
+                                activeBaseUrl = fallbackBaseUrl
+                                val fallbackParsed = parseSearchHtml(fallbackResult.data, cleanQuery)
+                                fallbackParsed.forEach { combined.putIfAbsent(it.asin, it) }
+                                if (fallbackParsed.isEmpty()) break
+                                continue
+                            }
+                            is AmazonFetchResult.CaptchaRequired -> {
+                                return@withContext if (combined.isNotEmpty()) {
+                                    AmazonFetchResult.Success(combined.values.toList())
+                                } else {
+                                    fallbackResult
+                                }
+                            }
+                            is AmazonFetchResult.Error -> {
+                                lastError = fallbackResult
+                            }
+                        }
+                    }
                     return@withContext if (combined.isNotEmpty()) {
                         AmazonFetchResult.Success(combined.values.toList())
                     } else {
@@ -180,21 +203,49 @@ class AmazonDirectService(
                     }
                 }
                 is AmazonFetchResult.Error -> {
+                    if (page == 1 && usePctFilter && activeBaseUrl != fallbackBaseUrl) {
+                        when (val fallbackResult = executeGet(fallbackBaseUrl)) {
+                            is AmazonFetchResult.Success -> {
+                                activeBaseUrl = fallbackBaseUrl
+                                val fallbackParsed = parseSearchHtml(fallbackResult.data, cleanQuery)
+                                fallbackParsed.forEach { combined.putIfAbsent(it.asin, it) }
+                                if (fallbackParsed.isEmpty()) break
+                                continue
+                            }
+                            is AmazonFetchResult.CaptchaRequired -> return@withContext fallbackResult
+                            is AmazonFetchResult.Error -> lastError = fallbackResult
+                        }
+                    } else {
+                        lastError = pageResult
+                    }
                     return@withContext if (combined.isNotEmpty()) {
                         AmazonFetchResult.Success(combined.values.toList())
                     } else {
-                        pageResult
+                        lastError ?: pageResult
                     }
                 }
                 is AmazonFetchResult.Success -> {
                     var parsed = parseSearchHtml(pageResult.data, cleanQuery)
-                    if (page == 1 && parsed.isEmpty() && usePctFilter) {
+                    if (page == 1 && usePctFilter && activeBaseUrl != fallbackBaseUrl && parsed.size < 4) {
                         when (val fallbackResult = executeGet(fallbackBaseUrl)) {
                             is AmazonFetchResult.Success -> {
-                                activeBaseUrl = fallbackBaseUrl
-                                parsed = parseSearchHtml(fallbackResult.data, cleanQuery)
+                                val broadParsed = parseSearchHtml(fallbackResult.data, cleanQuery)
+                                if (parsed.isEmpty()) {
+                                    activeBaseUrl = fallbackBaseUrl
+                                    parsed = broadParsed
+                                } else {
+                                    val merged = LinkedHashMap<String, AmazonProductListing>()
+                                    parsed.forEach { merged[it.asin] = it }
+                                    broadParsed.forEach { merged.putIfAbsent(it.asin, it) }
+                                    parsed = merged.values.toList()
+                                    if (broadParsed.size > parsed.size / 2) {
+                                        activeBaseUrl = fallbackBaseUrl
+                                    }
+                                }
                             }
-                            is AmazonFetchResult.CaptchaRequired -> return@withContext fallbackResult
+                            is AmazonFetchResult.CaptchaRequired -> {
+                                if (parsed.isEmpty()) return@withContext fallbackResult
+                            }
                             is AmazonFetchResult.Error -> Unit
                         }
                     }
@@ -234,57 +285,183 @@ class AmazonDirectService(
         }
     }
 
-    private fun executeGet(url: String): AmazonFetchResult<String> {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", MOBILE_USER_AGENT)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Cache-Control", "no-cache")
-            .header("Upgrade-Insecure-Requests", "1")
-            .build()
-
-        return try {
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                val looksLikeCaptcha = response.code == 503 ||
-                    body.contains("validateCaptcha", ignoreCase = true) ||
-                    body.contains("Type the characters you see in this image", ignoreCase = true) ||
-                    body.contains("Sorry, we just need to make sure you're not a robot", ignoreCase = true)
-
-                if (looksLikeCaptcha) {
-                    AmazonFetchResult.CaptchaRequired(url)
-                } else if (!response.isSuccessful) {
-                    AmazonFetchResult.Error("Amazon returned HTTP ${response.code}. Please try again.")
-                } else if (body.isBlank()) {
-                    AmazonFetchResult.Error("Empty response from Amazon.")
+    suspend fun fetchProductImageAndPartialDetails(
+        asin: String,
+        categoryQuery: String = "Tracked Item",
+    ): AmazonFetchResult<AmazonProductListing?> = withContext(Dispatchers.IO) {
+        val cleanAsin = asin.trim().uppercase()
+        val url = "$BASE_URL/dp/$cleanAsin"
+        when (val response = executeGet(url)) {
+            is AmazonFetchResult.CaptchaRequired -> response
+            is AmazonFetchResult.Error -> response
+            is AmazonFetchResult.Success -> {
+                val parsed = parseProductHtml(response.data, cleanAsin, categoryQuery)
+                if (parsed != null) {
+                    AmazonFetchResult.Success(parsed)
                 } else {
-                    AmazonFetchResult.Success(body)
+                    val img = extractProductPageImageUrl(response.data, cleanAsin)
+                    if (img != null) {
+                        AmazonFetchResult.Success(
+                            AmazonProductListing(
+                                asin = cleanAsin,
+                                title = "Amazon Product $cleanAsin",
+                                imageUrl = img,
+                                currentPriceCents = 0,
+                                listPriceCents = null,
+                                rating = null,
+                                reviewCount = null,
+                                dealBadge = null,
+                                categoryQuery = categoryQuery,
+                            )
+                        )
+                    } else {
+                        AmazonFetchResult.Success(null)
+                    }
                 }
             }
-        } catch (e: Exception) {
-            AmazonFetchResult.Error("Network error connecting to Amazon: ${e.localizedMessage ?: "Unknown error"}")
         }
+    }
+
+    private fun buildBrowserGetRequest(url: String): Request {
+        return Request.Builder()
+            .url(url)
+            .header("User-Agent", MOBILE_USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Cache-Control", "no-cache")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "none")
+            .header("Sec-Fetch-User", "?1")
+            .header("Upgrade-Insecure-Requests", "1")
+            .build()
+    }
+
+    private fun isSoftBlockOrCaptcha(code: Int, body: String): Boolean {
+        val lower = body.lowercase()
+        return code == 503 ||
+            lower.contains("validatecaptcha") ||
+            lower.contains("type the characters you see in this image") ||
+            lower.contains("enter the characters you see below") ||
+            lower.contains("sorry, we just need to make sure you're not a robot") ||
+            lower.contains("click the button below to continue shopping") ||
+            (lower.contains("api-services-support@amazon.com") && body.length < 20_000) ||
+            (lower.contains("bm-verify=") && body.length < 20_000) ||
+            (lower.contains("http-equiv=\"refresh\"") && !lower.contains("s-search-result") && body.length < 20_000)
+    }
+
+    private suspend fun warmUpSessionIfNeeded() {
+        val hasCookies = runCatching {
+            client.cookieJar.loadForRequest(BASE_URL.toHttpUrl()).isNotEmpty()
+        }.getOrDefault(false)
+        if (!hasCookies) {
+            runCatching {
+                client.newCall(buildBrowserGetRequest(BASE_URL)).execute().close()
+            }
+        }
+    }
+
+    private suspend fun executeGet(url: String): AmazonFetchResult<String> {
+        var lastResult: AmazonFetchResult<String> =
+            AmazonFetchResult.Error("Unable to load page from Amazon.")
+        val maxAttempts = 3
+
+        warmUpSessionIfNeeded()
+
+        for (attempt in 0 until maxAttempts) {
+            if (attempt > 0) {
+                delay(550L * attempt)
+            }
+            val request = buildBrowserGetRequest(url)
+            val attemptResult = try {
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    val isCaptchaOrSoftBlock = isSoftBlockOrCaptcha(response.code, body)
+                    when {
+                        isCaptchaOrSoftBlock -> AmazonFetchResult.CaptchaRequired(url)
+                        response.code == 202 || response.code == 429 || response.code >= 500 ->
+                            AmazonFetchResult.Error("Amazon returned HTTP ${response.code}. Please try again.")
+                        !response.isSuccessful ->
+                            AmazonFetchResult.Error("Amazon returned HTTP ${response.code}. Please try again.")
+                        body.isBlank() ->
+                            AmazonFetchResult.Error("Empty response from Amazon.")
+                        else ->
+                            AmazonFetchResult.Success(body)
+                    }
+                }
+            } catch (e: IOException) {
+                AmazonFetchResult.Error("Network error connecting to Amazon: ${e.localizedMessage ?: "Unknown error"}")
+            } catch (e: Exception) {
+                AmazonFetchResult.Error("Error reading Amazon response: ${e.localizedMessage ?: "Unknown error"}")
+            }
+
+            if (attemptResult is AmazonFetchResult.Success) {
+                return attemptResult
+            }
+            lastResult = attemptResult
+            val shouldRetry = attemptResult is AmazonFetchResult.CaptchaRequired ||
+                attemptResult is AmazonFetchResult.Error
+            if (!shouldRetry || attempt == maxAttempts - 1) {
+                break
+            }
+        }
+        return lastResult
     }
 
     internal fun parseSearchHtml(html: String, categoryQuery: String): List<AmazonProductListing> {
         val results = mutableListOf<AmazonProductListing>()
         val seenAsins = mutableSetOf<String>()
 
-        // Match search result containers regardless of attribute order (data-asin before or after data-component-type/data-index)
+        // Prefer canonical top-level s-search-result containers so nested data-index elements don't truncate cards.
         val sResultDivRegex = Regex(
             """<div\b[^>]*(?:data-component-type="s-search-result"[^>]*data-asin="([A-Z0-9]{10})"|data-asin="([A-Z0-9]{10})"[^>]*data-component-type="s-search-result")[^>]*>""",
         )
         val indexDivRegex = Regex(
             """<div\b[^>]*(?:data-index="\d+"[^>]*data-asin="([A-Z0-9]{10})"|data-asin="([A-Z0-9]{10})"[^>]*data-index="\d+")[^>]*>""",
         )
-        val legacySplitRegex = Regex("""data-asin="([A-Z0-9]{10})"[^>]*data-(?:component-type="s-search-result"|index="\d+")""")
+        val anyAsinDivRegex = Regex("""<div\b[^>]*data-asin="([A-Z0-9]{10})"[^>]*>""")
 
-        val rawMatches = (sResultDivRegex.findAll(html) + indexDivRegex.findAll(html))
+        val sResultMatches = sResultDivRegex.findAll(html).toList()
+        val sResultAsins = sResultMatches.mapNotNull { m ->
+            m.groupValues.drop(1).firstOrNull { it.length == 10 }
+        }.toSet()
+        val indexMatches = indexDivRegex.findAll(html).toList()
+
+        val combinedCandidates = (sResultMatches + indexMatches)
             .sortedBy { it.range.first }
             .distinctBy { it.range.first }
-            .toList()
-        val dedupedMatches = rawMatches.ifEmpty { legacySplitRegex.findAll(html).toList() }
+
+        // Keep every canonical s-search-result container, plus top-level sibling data-index cards (depth == 0 from last canonical card)
+        var lastCanonicalStart: Int? = null
+        val filteredCandidates = combinedCandidates.filter { m ->
+            val raw = m.value
+            val isCanonical = raw.contains("s-search-result", ignoreCase = true)
+            if (isCanonical) {
+                lastCanonicalStart = m.range.first
+                true
+            } else {
+                val asin = m.groupValues.drop(1).firstOrNull { it.length == 10 }
+                if (asin == null || asin in sResultAsins) {
+                    false
+                } else {
+                    val prevStart = lastCanonicalStart
+                    if (prevStart == null) {
+                        true
+                    } else {
+                        val between = html.substring(prevStart, m.range.first)
+                        val opens = Regex("""<div\b""", RegexOption.IGNORE_CASE).findAll(between).count()
+                        val closes = Regex("""</div\s*>""", RegexOption.IGNORE_CASE).findAll(between).count()
+                        opens <= closes
+                    }
+                }
+            }
+        }
+
+        val rawMatches = filteredCandidates.ifEmpty {
+            anyAsinDivRegex.findAll(html).toList()
+        }
+        val dedupedMatches = rawMatches
+            .sortedBy { it.range.first }
             .distinctBy { m -> m.groupValues.drop(1).firstOrNull { it.length == 10 } ?: m.range.first.toString() }
 
         for (i in dedupedMatches.indices) {
@@ -300,28 +477,40 @@ class AmazonDirectService(
             }
             val block = html.substring(startIdx, minOf(endIdx, startIdx + 64_000))
 
-            val title = extractFirstGroup(
+            val rawTitle = extractFirstGroup(
                 block,
                 listOf(
-                    Regex("""<h2[^>]*>.*?<span[^>]*>([^<]{4,220})</span>.*?</h2>""", RegexOption.DOT_MATCHES_ALL),
-                    Regex("""class="[^"]*a-text-normal[^"]*"[^>]*>([^<]{4,220})</span>"""),
-                    Regex("""aria-label="([^"]{4,220})"[^>]*class="[^"]*a-link-normal"""),
+                    Regex("""<h2[^>]*\baria-label="([^"]{4,260})"[^>]*>""", RegexOption.IGNORE_CASE),
+                    Regex("""<h2[^>]*>.*?<span[^>]*>([^<]{4,260})</span>.*?</h2>""", RegexOption.DOT_MATCHES_ALL),
+                    Regex("""<h2[^>]*>(.*?)</h2>""", RegexOption.DOT_MATCHES_ALL),
+                    Regex("""class="[^"]*a-text-normal[^"]*"[^>]*>([^<]{4,260})</span>"""),
+                    Regex("""aria-label="([^"]{4,260})"[^>]*class="[^"]*a-link-normal"""),
                 ),
-            )?.decodeHtmlEntities()?.trim() ?: continue
+            )
+            val title = rawTitle
+                ?.replace(Regex("""<[^>]+>"""), " ")
+                ?.replace(Regex("""\s+"""), " ")
+                ?.decodeHtmlEntities()
+                ?.trim()
+                ?.takeIf { it.length >= 3 }
+                ?: continue
 
             val imageUrl = extractSearchCardImageUrl(block, asin)
 
-            // Extract current price (first non-strikethrough a-price > a-offscreen)
-            val priceMatches = Regex("""<span class="a-price([^"]*)"[^>]*>.*?<span class="a-offscreen">(\$[\d,]+\.\d{2})</span>""", RegexOption.DOT_MATCHES_ALL)
-                .findAll(block)
-                .toList()
+            // Extract current and strikethrough prices regardless of attribute ordering on <span ...>
+            val priceMatches = Regex(
+                """<span\b([^>]*\bclass\s*=\s*"[^"]*\ba-price\b[^"]*"[^>]*)>.*?<span\b[^>]*\ba-offscreen\b[^>]*>\s*(\$[\d,]+(?:\.\d{2})?)\s*</span>""",
+                RegexOption.DOT_MATCHES_ALL,
+            ).findAll(block).toList()
 
             var currentPriceCents: Int? = null
             var listPriceCents: Int? = null
             for (pm in priceMatches) {
-                val classes = pm.groupValues[1]
+                val attrs = pm.groupValues[1]
                 val cents = parsePriceCents(pm.groupValues[2]) ?: continue
-                if (classes.contains("a-text-price")) {
+                val isStrike = attrs.contains("a-text-price", ignoreCase = true) ||
+                    attrs.contains("""data-a-strike="true"""", ignoreCase = true)
+                if (isStrike) {
                     if (listPriceCents == null) listPriceCents = cents
                 } else {
                     if (currentPriceCents == null) currentPriceCents = cents
@@ -330,14 +519,26 @@ class AmazonDirectService(
 
             // Fallback whole + fraction pattern
             if (currentPriceCents == null) {
-                val whole = extractFirstGroup(block, listOf(Regex("""class="a-price-whole">([\d,]+)""")))
-                val frac = extractFirstGroup(block, listOf(Regex("""class="a-price-fraction">(\d{2})""")))
+                val whole = extractFirstGroup(block, listOf(Regex("""class="[^"]*\ba-price-whole\b[^"]*">([\d,]+)""")))
+                val frac = extractFirstGroup(block, listOf(Regex("""class="[^"]*\ba-price-fraction\b[^"]*">(\d{2})""")))
                 if (whole != null) {
                     currentPriceCents = parsePriceCents("$$whole.${frac ?: "00"}")
                 }
             }
 
             if (currentPriceCents == null || currentPriceCents <= 0) continue
+
+            // Fallback for "Typical: $49.99", "List: $49.99", "Was: $49.99", or standalone data-a-strike prices
+            if (listPriceCents == null) {
+                val fallbackListPrice = extractFirstGroup(
+                    block,
+                    listOf(
+                        Regex("""data-a-strike="true"[^>]*>.*?(\$[\d,]+(?:\.\d{2})?)""", RegexOption.DOT_MATCHES_ALL),
+                        Regex("""(?:Typical|List|Was|M\.R\.P\.|RRP)\s*:?\s*(?:<[^>]+>\s*)*(\$[\d,]+\.\d{2})""", RegexOption.IGNORE_CASE),
+                    ),
+                )
+                listPriceCents = fallbackListPrice?.let(::parsePriceCents)?.takeIf { it > currentPriceCents }
+            }
 
             val rating = extractFirstGroup(
                 block,

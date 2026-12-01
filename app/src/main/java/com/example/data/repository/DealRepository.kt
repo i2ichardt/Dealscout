@@ -18,6 +18,9 @@ import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
 import com.example.domain.VerifiedDealAnalysis
 import com.example.worker.NotificationHelper
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +28,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlin.math.roundToInt
 
 data class TrackedItemWithHistory(
@@ -482,19 +487,26 @@ class DealRepository(
             }
         }
 
+        var lastQueryError: String? = null
+        var captchaUrlNeeded: String? = null
+        val backfillQueue = mutableListOf<TrackedItemEntity>()
         val pagesPerQuery = ((settings.maxResultsPerQuery + 15) / 16).coerceIn(1, 5)
         for (wq in activeQueries) {
             when (val res = amazonService.searchDeals(wq.query, settings.minDiscountPercent, filterByDiscountOnAmazon = true, maxPages = pagesPerQuery)) {
                 is AmazonFetchResult.CaptchaRequired -> {
-                    return ScanSummary(scannedItems, scannedQueries, alertsTriggered, captchaUrl = res.url)
+                    if (captchaUrlNeeded == null) {
+                        captchaUrlNeeded = res.url
+                    }
+                    lastQueryError = "Amazon requested verification for ${wq.label}."
                 }
-                is AmazonFetchResult.Error -> Unit
+                is AmazonFetchResult.Error -> {
+                    lastQueryError = res.message
+                }
                 is AmazonFetchResult.Success -> {
                     scannedQueries++
                     var dealMatches = 0
-                    var imageBackfillAttempts = 0
 
-                    val onSaleCandidates = res.data.filter { listing ->
+                    val primaryDeals = res.data.filter { listing ->
                         val ref = listing.listPriceCents
                         val claimedPct = if (ref != null && ref > listing.currentPriceCents && listing.currentPriceCents > 0) {
                             (((ref - listing.currentPriceCents) * 100.0) / ref).roundToInt()
@@ -507,14 +519,19 @@ class DealRepository(
                         claimedPct >= settings.minDiscountPercent ||
                             badgePct >= settings.minDiscountPercent ||
                             (listing.dealBadge != null && claimedPct == 0 && badgePct == 0)
-                    }.ifEmpty {
-                        res.data.filter { (it.listPriceCents ?: 0) > it.currentPriceCents }
-                    }.ifEmpty {
-                        res.data.take(settings.maxResultsPerQuery)
+                    }
+                    val secondaryDeals = res.data.filter { (it.listPriceCents ?: 0) > it.currentPriceCents }
+                    val candidateLimit = settings.maxResultsPerQuery
+                    val orderedCandidates = LinkedHashMap<String, AmazonProductListing>()
+                    primaryDeals.forEach { orderedCandidates[it.asin] = it }
+                    if (orderedCandidates.size < candidateLimit) {
+                        secondaryDeals.forEach { orderedCandidates.putIfAbsent(it.asin, it) }
+                    }
+                    if (orderedCandidates.size < minOf(candidateLimit, 12)) {
+                        res.data.forEach { orderedCandidates.putIfAbsent(it.asin, it) }
                     }
 
-                    val candidateLimit = settings.maxResultsPerQuery
-                    for (candidate in onSaleCandidates.take(candidateLimit)) {
+                    for (candidate in orderedCandidates.values.take(candidateLimit)) {
                         scannedItems++
                         val existing = dao.getTrackedItemByAsin(candidate.asin)
 
@@ -576,24 +593,12 @@ class DealRepository(
                             }
                             val existingNormalized = AmazonDirectService.normalizeImageUrl(existing?.imageUrl)
                             val candidateNormalized = AmazonDirectService.normalizeImageUrl(candidate.imageUrl)
-                            var resolvedImageUrl = when {
+                            val resolvedNonFallback = when {
                                 candidateNormalized != null && !AmazonDirectService.isFallbackAsinUrl(candidateNormalized) -> candidateNormalized
                                 existingNormalized != null && !AmazonDirectService.isFallbackAsinUrl(existingNormalized) -> existingNormalized
                                 else -> null
                             }
-                            if (resolvedImageUrl == null && imageBackfillAttempts < 8) {
-                                imageBackfillAttempts++
-                                when (val prodRes = amazonService.fetchProductPage(candidate.asin, wq.label)) {
-                                    is AmazonFetchResult.Success -> {
-                                        val dpImage = AmazonDirectService.normalizeImageUrl(prodRes.data.imageUrl)
-                                        if (dpImage != null) {
-                                            resolvedImageUrl = dpImage
-                                        }
-                                    }
-                                    else -> Unit
-                                }
-                            }
-                            val finalImageUrl = resolvedImageUrl
+                            val initialImageUrl = resolvedNonFallback
                                 ?: candidateNormalized
                                 ?: existingNormalized
                                 ?: AmazonDirectService.asinFallbackImageUrl(candidate.asin)
@@ -601,7 +606,7 @@ class DealRepository(
                             val entity = TrackedItemEntity(
                                 asin = candidate.asin,
                                 title = candidate.title,
-                                imageUrl = finalImageUrl,
+                                imageUrl = initialImageUrl,
                                 categoryQuery = wq.label,
                                 currentPriceCents = candidate.currentPriceCents,
                                 listPriceCents = candidate.listPriceCents ?: existing?.listPriceCents,
@@ -621,6 +626,9 @@ class DealRepository(
                                 createdAtMs = existing?.createdAtMs ?: now,
                             )
                             dao.upsertTrackedItem(entity)
+                            if (resolvedNonFallback == null) {
+                                backfillQueue.add(entity)
+                            }
                             if (shouldVerify && entity.isAlertActive && evaluateAndNotifyIfQualifies(entity, settings, sendNotifications)) {
                                 alertsTriggered++
                             }
@@ -637,8 +645,49 @@ class DealRepository(
             }
         }
 
+        if (backfillQueue.isNotEmpty()) {
+            backfillMissingProductDetails(backfillQueue)
+        }
+
         settingsRepo.updateLastBackgroundScan(now)
-        return ScanSummary(scannedItems, scannedQueries, alertsTriggered)
+        return ScanSummary(
+            scannedItems = scannedItems,
+            scannedQueries = scannedQueries,
+            alertsTriggered = alertsTriggered,
+            captchaUrl = if (scannedQueries == 0) captchaUrlNeeded else null,
+            errorMessage = if (scannedQueries == 0) lastQueryError else null,
+        )
+    }
+
+    private suspend fun backfillMissingProductDetails(items: List<TrackedItemEntity>) = coroutineScope {
+        val semaphore = Semaphore(2)
+        items.distinctBy { it.asin }.map { item ->
+            async {
+                semaphore.withPermit {
+                    delay(120L)
+                    val prodRes = amazonService.fetchProductImageAndPartialDetails(item.asin, item.categoryQuery)
+                    if (prodRes is AmazonFetchResult.Success) {
+                        val listing = prodRes.data ?: return@withPermit
+                        val dpImage = AmazonDirectService.normalizeImageUrl(listing.imageUrl)
+                        val updatedImage = if (dpImage != null && !AmazonDirectService.isFallbackAsinUrl(dpImage)) {
+                            dpImage
+                        } else {
+                            dpImage ?: item.imageUrl
+                        }
+                        val updated = item.copy(
+                            imageUrl = updatedImage,
+                            listPriceCents = item.listPriceCents ?: listing.listPriceCents,
+                            rating = item.rating ?: listing.rating,
+                            reviewCount = item.reviewCount ?: listing.reviewCount,
+                            dealBadge = item.dealBadge ?: listing.dealBadge,
+                        )
+                        if (updated != item) {
+                            dao.upsertTrackedItem(updated)
+                        }
+                    }
+                }
+            }
+        }.awaitAll()
     }
 
     private suspend fun evaluateAndNotifyIfQualifies(

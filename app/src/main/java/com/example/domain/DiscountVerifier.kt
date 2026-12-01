@@ -33,6 +33,9 @@ data class VerifiedDealAnalysis(
 
     val displayDiscountPercent: Int
         get() = if (genuineDiscountPercent > 0) genuineDiscountPercent else claimedDiscountPercent
+
+    val savingsFromAverageCents: Int?
+        get() = historicalAvgCents?.takeIf { it > 0 }?.let { (it - currentPriceCents).coerceAtLeast(0) }
 }
 
 object DiscountVerifier {
@@ -108,7 +111,14 @@ object DiscountVerifier {
             val isGenuine = hitTargetPrice || (aiVerified == true) || (!hasAiHistory && genuineDiscount >= minDiscountPercent)
             val isAllTimeLow = currentPriceCents <= histLow && isGenuine
             val inflatedFloor = (minDiscountPercent / 2).coerceAtLeast(5)
-            val isInflated = claimedDiscount >= minDiscountPercent && !isGenuine && genuineDiscount < inflatedFloor
+            val listInflationOverAvg = listPriceCents != null &&
+                histAvg > 0 &&
+                listPriceCents >= (histAvg * 1.15).roundToInt()
+            val isInflated = !isGenuine && (
+                (claimedDiscount >= minDiscountPercent &&
+                    (genuineDiscount < inflatedFloor || (claimedDiscount - genuineDiscount) >= 10)) ||
+                    (listInflationOverAvg && claimedDiscount >= 15)
+                )
 
             val status = when {
                 isAllTimeLow -> VerificationStatus.ALL_TIME_LOW

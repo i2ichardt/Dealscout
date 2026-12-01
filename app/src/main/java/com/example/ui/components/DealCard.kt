@@ -534,7 +534,7 @@ fun AmazonProductThumbnail(
                 contentScale = ContentScale.Fit,
                 onSuccess = { state ->
                     val drawable = state.result.drawable
-                    if (drawable.intrinsicWidth in 1..2 && drawable.intrinsicHeight in 1..2) {
+                    if (drawable.intrinsicWidth in 1..4 && drawable.intrinsicHeight in 1..4) {
                         handleInvalidOrFailedLoad()
                     }
                 },
