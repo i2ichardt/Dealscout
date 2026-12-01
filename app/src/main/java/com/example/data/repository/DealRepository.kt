@@ -20,7 +20,12 @@ import com.example.domain.VerifiedDealAnalysis
 import com.example.worker.NotificationHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 
 data class TrackedItemWithHistory(
@@ -28,6 +33,14 @@ data class TrackedItemWithHistory(
     val snapshots: List<PriceSnapshotEntity>,
     val analysis: VerifiedDealAnalysis,
 )
+
+data class AiQueueState(
+    val activeAsin: String? = null,
+    val queuedAsins: Set<String> = emptySet(),
+) {
+    val totalPending: Int
+        get() = queuedAsins.size + (if (activeAsin != null) 1 else 0)
+}
 
 data class ScanSummary(
     val scannedItems: Int,
@@ -45,6 +58,10 @@ class DealRepository(
     private val googleAiFetcher: GoogleAiModeWebViewFetcher,
     private val notificationHelper: NotificationHelper,
 ) {
+    private val aiQueueMutex = Mutex()
+    private val _aiQueueState = MutableStateFlow(AiQueueState())
+    val aiQueueState: StateFlow<AiQueueState> = _aiQueueState.asStateFlow()
+
     val settingsFlow: Flow<UserSettings> = settingsRepo.settingsFlow
     val watchedQueriesFlow: Flow<List<WatchedQueryEntity>> = dao.observeWatchedQueries()
     val alertEventsFlow: Flow<List<AlertEventEntity>> = dao.observeAlertEvents()
@@ -149,59 +166,108 @@ class DealRepository(
     suspend fun verifyItemWithAiSearch(asin: String): GoogleAiFetchOutcome {
         val existing = dao.getTrackedItemByAsin(asin)
             ?: return GoogleAiFetchOutcome.Error("Item $asin is not tracked.")
-        val outcome = googleAiFetcher.fetchPriceHistory(
-            asin = existing.asin,
-            title = existing.title,
-            currentPriceCents = existing.currentPriceCents,
+        _aiQueueState.value = _aiQueueState.value.copy(
+            activeAsin = asin,
+            queuedAsins = _aiQueueState.value.queuedAsins - asin,
         )
-        if (outcome is GoogleAiFetchOutcome.Success) {
-            saveAiModePriceHistory(outcome.result)
+        return try {
+            val outcome = googleAiFetcher.fetchPriceHistory(
+                asin = existing.asin,
+                title = existing.title,
+                currentPriceCents = existing.currentPriceCents,
+            )
+            if (outcome is GoogleAiFetchOutcome.Success) {
+                saveAiModePriceHistory(outcome.result)
+            }
+            outcome
+        } finally {
+            if (_aiQueueState.value.activeAsin == asin) {
+                _aiQueueState.value = _aiQueueState.value.copy(activeAsin = null)
+            }
         }
-        return outcome
     }
 
-    suspend fun verifyUnverifiedItemsWithAi(): ScanSummary {
+    suspend fun verifyUnverifiedItemsWithAi(): ScanSummary = aiQueueMutex.withLock {
         val settings = settingsRepo.getSettingsOnce()
-        val unverified = dao.getTrackedItemsOnce().filter { it.aiLastFetchedAtMs == null }
+        // Wait briefly if Activity Compose GoogleAiBackgroundHost is still attaching on startup
+        if (!googleAiFetcher.isHostAttached) {
+            repeat(12) {
+                if (googleAiFetcher.isHostAttached) return@repeat
+                delay(250L)
+            }
+        }
+        if (!googleAiFetcher.isHostAttached) {
+            return@withLock ScanSummary(scannedItems = 0, scannedQueries = 0, alertsTriggered = 0)
+        }
+
+        val unverified = dao.getTrackedItemsOnce()
+            .filter { it.aiLastFetchedAtMs == null }
+            .sortedByDescending { item ->
+                val list = item.listPriceCents
+                if (list != null && list > item.currentPriceCents && list > 0) {
+                    (((list - item.currentPriceCents) * 100.0) / list).roundToInt()
+                } else {
+                    0
+                }
+            }
+            .take(maxOf(settings.maxResultsPerQuery * 2, 50))
+
+        if (unverified.isEmpty()) {
+            _aiQueueState.value = AiQueueState()
+            return@withLock ScanSummary(scannedItems = 0, scannedQueries = 0, alertsTriggered = 0)
+        }
+
         var verifiedCount = 0
         var alertsTriggered = 0
         var rendererFailures = 0
         val now = System.currentTimeMillis()
+        val remaining = unverified.map { it.asin }.toMutableSet()
 
-        for (item in unverified.take(15)) {
-            if (rendererFailures >= 2) break
-            when (val outcome = googleAiFetcher.fetchPriceHistory(item.asin, item.title, item.currentPriceCents)) {
-                is GoogleAiFetchOutcome.InteractiveAuthRequired -> {
-                    return ScanSummary(
-                        scannedItems = verifiedCount,
-                        scannedQueries = 0,
-                        alertsTriggered = alertsTriggered,
-                        aiAuthAsin = item.asin,
-                    )
-                }
-                is GoogleAiFetchOutcome.Error -> {
-                    if (outcome.isRendererFailure) rendererFailures++
-                }
-                is GoogleAiFetchOutcome.Success -> {
-                    rendererFailures = 0
-                    verifiedCount++
-                    val r = outcome.result
-                    val updated = item.copy(
-                        aiAvgPriceCents = r.averagePriceCents,
-                        aiLowPriceCents = r.lowestPriceCents ?: item.aiLowPriceCents,
-                        aiHighPriceCents = r.highestPriceCents ?: item.aiHighPriceCents,
-                        aiSummary = r.summary ?: item.aiSummary,
-                        aiLastFetchedAtMs = now,
-                    )
-                    dao.upsertTrackedItem(updated)
-                    if (updated.isAlertActive && evaluateAndNotifyIfQualifies(updated, settings, sendNotifications = true)) {
-                        alertsTriggered++
+        try {
+            _aiQueueState.value = AiQueueState(activeAsin = null, queuedAsins = remaining.toSet())
+            for (item in unverified) {
+                if (rendererFailures >= 2 || !googleAiFetcher.isHostAttached) break
+                remaining.remove(item.asin)
+                _aiQueueState.value = AiQueueState(
+                    activeAsin = item.asin,
+                    queuedAsins = remaining.toSet(),
+                )
+                when (val outcome = googleAiFetcher.fetchPriceHistory(item.asin, item.title, item.currentPriceCents)) {
+                    is GoogleAiFetchOutcome.InteractiveAuthRequired -> {
+                        return@withLock ScanSummary(
+                            scannedItems = verifiedCount,
+                            scannedQueries = 0,
+                            alertsTriggered = alertsTriggered,
+                            aiAuthAsin = item.asin,
+                        )
+                    }
+                    is GoogleAiFetchOutcome.Error -> {
+                        if (outcome.isRendererFailure) rendererFailures++
+                    }
+                    is GoogleAiFetchOutcome.Success -> {
+                        rendererFailures = 0
+                        verifiedCount++
+                        val r = outcome.result
+                        val updated = item.copy(
+                            aiAvgPriceCents = r.averagePriceCents,
+                            aiLowPriceCents = r.lowestPriceCents ?: item.aiLowPriceCents,
+                            aiHighPriceCents = r.highestPriceCents ?: item.aiHighPriceCents,
+                            aiSummary = r.summary ?: item.aiSummary,
+                            aiLastFetchedAtMs = now,
+                        )
+                        dao.upsertTrackedItem(updated)
+                        if (updated.isAlertActive && evaluateAndNotifyIfQualifies(updated, settings, sendNotifications = true)) {
+                            alertsTriggered++
+                        }
                     }
                 }
+                delay(300L)
             }
-            delay(350L)
+        } finally {
+            _aiQueueState.value = AiQueueState()
         }
-        return ScanSummary(
+
+        return@withLock ScanSummary(
             scannedItems = verifiedCount,
             scannedQueries = 0,
             alertsTriggered = alertsTriggered,
@@ -416,8 +482,9 @@ class DealRepository(
             }
         }
 
+        val pagesPerQuery = ((settings.maxResultsPerQuery + 15) / 16).coerceIn(1, 5)
         for (wq in activeQueries) {
-            when (val res = amazonService.searchDeals(wq.query, settings.minDiscountPercent, filterByDiscountOnAmazon = true, maxPages = 3)) {
+            when (val res = amazonService.searchDeals(wq.query, settings.minDiscountPercent, filterByDiscountOnAmazon = true, maxPages = pagesPerQuery)) {
                 is AmazonFetchResult.CaptchaRequired -> {
                     return ScanSummary(scannedItems, scannedQueries, alertsTriggered, captchaUrl = res.url)
                 }
@@ -443,10 +510,10 @@ class DealRepository(
                     }.ifEmpty {
                         res.data.filter { (it.listPriceCents ?: 0) > it.currentPriceCents }
                     }.ifEmpty {
-                        res.data.take(30)
+                        res.data.take(settings.maxResultsPerQuery)
                     }
 
-                    val candidateLimit = if (shouldVerify) 25 else 60
+                    val candidateLimit = settings.maxResultsPerQuery
                     for (candidate in onSaleCandidates.take(candidateLimit)) {
                         scannedItems++
                         val existing = dao.getTrackedItemByAsin(candidate.asin)

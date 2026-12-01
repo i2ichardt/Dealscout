@@ -12,8 +12,11 @@ import com.example.data.remote.AmazonFetchResult
 import com.example.data.remote.AmazonProductListing
 import com.example.data.remote.GoogleAiFetchOutcome
 import com.example.data.remote.GoogleAiModeSearchResult
+import com.example.data.repository.AiQueueState
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.worker.PriceMonitorWorker
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -60,6 +63,8 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     val unreadAlertCount: StateFlow<Int> = repository.unreadAlertCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    val aiQueueState: StateFlow<AiQueueState> = repository.aiQueueState
+
     private val _dashboardState = MutableStateFlow(DashboardActionState())
     val dashboardState: StateFlow<DashboardActionState> = _dashboardState.asStateFlow()
 
@@ -69,11 +74,20 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     private val _onlyAiVerified = MutableStateFlow(false)
     val onlyAiVerified: StateFlow<Boolean> = _onlyAiVerified.asStateFlow()
 
+    private var autoVerifyJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            delay(1200L)
+            if (settingsRepo.getSettingsOnce().verifyAgainstHistory) {
+                verifyUnverifiedItemsInBackground()
+            }
+        }
+    }
+
     fun setOnlyAiVerified(enabled: Boolean) {
         _onlyAiVerified.value = enabled
-        if (enabled && !_dashboardState.value.isScanning &&
-            trackedItems.value.any { it.item.aiLastFetchedAtMs == null }
-        ) {
+        if (enabled && trackedItems.value.any { it.item.aiLastFetchedAtMs == null }) {
             verifyUnverifiedItemsInBackground()
         }
     }
@@ -153,13 +167,11 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun verifyUnverifiedItemsInBackground() {
-        if (_dashboardState.value.isScanning) return
-        viewModelScope.launch {
-            _dashboardState.update { it.copy(isScanning = true) }
+        if (autoVerifyJob?.isActive == true) return
+        autoVerifyJob = viewModelScope.launch {
             val summary = repository.verifyUnverifiedItemsWithAi()
             _dashboardState.update {
                 it.copy(
-                    isScanning = false,
                     aiModeSearchAsin = summary.aiAuthAsin ?: it.aiModeSearchAsin,
                     statusMessage = if (summary.aiAuthAsin != null) {
                         "Complete Google AI Mode verification to continue."
@@ -202,13 +214,14 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun runManualScan(verifyHistory: Boolean = _onlyAiVerified.value) {
+    fun runManualScan() {
         if (_dashboardState.value.isScanning) return
         viewModelScope.launch {
             _dashboardState.update { it.copy(isScanning = true, statusMessage = null) }
+            val autoVerifyEnabled = settings.value.verifyAgainstHistory || _onlyAiVerified.value
             val summary = repository.runFullDealScan(
-                sendNotifications = true,
-                verifyHistory = verifyHistory,
+                sendNotifications = !autoVerifyEnabled,
+                verifyHistory = false,
             )
             if (summary.captchaUrl != null) {
                 _dashboardState.update {
@@ -218,23 +231,17 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                         statusMessage = "Verification needed to complete Amazon scan.",
                     )
                 }
-            } else if (summary.aiAuthAsin != null) {
-                _dashboardState.update {
-                    it.copy(
-                        isScanning = false,
-                        aiModeSearchAsin = summary.aiAuthAsin,
-                        statusMessage = "Sign in or verify Google AI Mode to finish scan.",
-                    )
-                }
             } else {
-                val msg = if (verifyHistory) {
-                    "Scanned & AI-verified ${summary.scannedItems} item(s) across ${summary.scannedQueries} category(s). " +
-                        "${summary.alertsTriggered} new alert(s)."
+                val msg = if (autoVerifyEnabled && summary.scannedItems > 0) {
+                    "Found ${summary.scannedItems} item(s) across ${summary.scannedQueries} category(s). Auto-verifying with Google AI Search..."
                 } else {
-                    "Found ${summary.scannedItems} deal(s) across ${summary.scannedQueries} category(s) without verification."
+                    "Found ${summary.scannedItems} deal(s) across ${summary.scannedQueries} category(s)."
                 }
                 _dashboardState.update {
                     it.copy(isScanning = false, statusMessage = msg)
+                }
+                if (autoVerifyEnabled) {
+                    verifyUnverifiedItemsInBackground()
                 }
             }
         }
@@ -260,6 +267,11 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
                     aiModeSearchAsin = null,
                     statusMessage = "Parsed Google AI Mode history for ${result.asin}.",
                 )
+            }
+            if (settingsRepo.getSettingsOnce().verifyAgainstHistory &&
+                trackedItems.value.any { it.item.aiLastFetchedAtMs == null }
+            ) {
+                verifyUnverifiedItemsInBackground()
             }
         }
     }
@@ -326,7 +338,12 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setVerifyAgainstHistory(verify: Boolean) {
-        viewModelScope.launch { settingsRepo.setVerifyAgainstHistory(verify) }
+        viewModelScope.launch {
+            settingsRepo.setVerifyAgainstHistory(verify)
+            if (verify) {
+                verifyUnverifiedItemsInBackground()
+            }
+        }
     }
 
     fun setCheckIntervalHours(hours: Int) {
@@ -334,6 +351,10 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
             settingsRepo.setCheckIntervalHours(hours)
             PriceMonitorWorker.schedulePeriodic(app, hours, replaceExisting = true)
         }
+    }
+
+    fun setMaxResultsPerQuery(count: Int) {
+        viewModelScope.launch { settingsRepo.setMaxResultsPerQuery(count) }
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {

@@ -111,6 +111,7 @@ fun DealScoutApp() {
     val unreadAlertCount by viewModel.unreadAlertCount.collectAsStateWithLifecycle()
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val monitorLookupState by viewModel.monitorLookupState.collectAsStateWithLifecycle()
+    val aiQueueState by viewModel.aiQueueState.collectAsStateWithLifecycle()
     val onlyAiVerified by viewModel.onlyAiVerified.collectAsStateWithLifecycle()
 
     var hasNotificationPermission by remember {
@@ -270,6 +271,7 @@ fun DealScoutApp() {
                                 watchedQueries = watchedQueries,
                                 settings = settings,
                                 dashboardState = dashboardState,
+                                aiQueueState = aiQueueState,
                                 onlyAiVerified = onlyAiVerified,
                                 hasNotificationPermission = hasNotificationPermission,
                                 onRequestNotificationPermission = requestNotifications,
@@ -290,6 +292,7 @@ fun DealScoutApp() {
                             MonitoredItemsScreen(
                                 monitoredItems = monitoredItems,
                                 lookupState = monitorLookupState,
+                                aiQueueState = aiQueueState,
                                 isAddingItem = dashboardState.isAddingItem,
                                 onLookupQueryChange = viewModel::updateMonitorLookupQuery,
                                 onSearchSpecificItems = viewModel::findSpecificItemsToMonitor,
@@ -319,6 +322,7 @@ fun DealScoutApp() {
                                 onRequestNotificationPermission = requestNotifications,
                                 onMinDiscountChange = viewModel::setMinDiscountPercent,
                                 onVerifyHistoryChange = viewModel::setVerifyAgainstHistory,
+                                onMaxResultsChange = viewModel::setMaxResultsPerQuery,
                                 onCheckIntervalChange = viewModel::setCheckIntervalHours,
                                 onNotificationsEnabledChange = viewModel::setNotificationsEnabled,
                                 onPreferAmazonAppChange = viewModel::setPreferAmazonApp,

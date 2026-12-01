@@ -26,9 +26,11 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -139,37 +141,43 @@ fun SourceVerificationIconPill(
     sourceName: String,
     verified: Boolean?,
     verifiedIcon: ImageVector,
+    isLoading: Boolean = false,
+    isQueued: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val (bg, fg, icon, statusWord) = when (verified) {
-        true -> listOf(
-            VerifiedEmerald.copy(alpha = 0.14f),
-            VerifiedEmerald,
-            verifiedIcon,
-            "$sourceName Verified",
-        )
-        false -> listOf(
-            ErrorCrimson.copy(alpha = 0.12f),
-            ErrorCrimson,
-            Icons.Filled.Cancel,
-            "$sourceName Failed",
-        )
-        null -> listOf(
-            MaterialTheme.colorScheme.surfaceVariant,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            Icons.Outlined.HourglassEmpty,
-            "$sourceName Pending",
-        )
+    val bgColor = when {
+        isLoading -> MaterialTheme.colorScheme.primaryContainer
+        isQueued && verified == null -> MaterialTheme.colorScheme.secondaryContainer
+        verified == true -> VerifiedEmerald.copy(alpha = 0.14f)
+        verified == false -> ErrorCrimson.copy(alpha = 0.12f)
+        else -> MaterialTheme.colorScheme.surfaceVariant
     }
-
-    val bgColor = bg as androidx.compose.ui.graphics.Color
-    val fgColor = fg as androidx.compose.ui.graphics.Color
-    val iconVec = icon as ImageVector
-    val description = statusWord as String
-    val shortLabel = when (verified) {
-        true -> "$sourceName ✓"
-        false -> "$sourceName ✕"
-        null -> "$sourceName —"
+    val fgColor = when {
+        isLoading -> MaterialTheme.colorScheme.onPrimaryContainer
+        isQueued && verified == null -> MaterialTheme.colorScheme.onSecondaryContainer
+        verified == true -> VerifiedEmerald
+        verified == false -> ErrorCrimson
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val iconVec = when {
+        isQueued && verified == null -> Icons.Outlined.Schedule
+        verified == true -> verifiedIcon
+        verified == false -> Icons.Filled.Cancel
+        else -> Icons.Outlined.HourglassEmpty
+    }
+    val description = when {
+        isLoading -> "$sourceName Fetching"
+        isQueued && verified == null -> "$sourceName Queued"
+        verified == true -> "$sourceName Verified"
+        verified == false -> "$sourceName Failed"
+        else -> "$sourceName Pending"
+    }
+    val shortLabel = when {
+        isLoading -> "AI Fetching..."
+        isQueued && verified == null -> "AI Queued"
+        verified == true -> "$sourceName ✓"
+        verified == false -> "$sourceName ✕"
+        else -> "$sourceName —"
     }
 
     Surface(
@@ -180,14 +188,22 @@ fun SourceVerificationIconPill(
         Row(
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Icon(
-                imageVector = iconVec,
-                contentDescription = description,
-                tint = fgColor,
-                modifier = Modifier.size(13.dp),
-            )
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 2.dp,
+                    color = fgColor,
+                )
+            } else {
+                Icon(
+                    imageVector = iconVec,
+                    contentDescription = description,
+                    tint = fgColor,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
             Text(
                 text = shortLabel,
                 style = MaterialTheme.typography.labelSmall,
@@ -209,6 +225,8 @@ fun DealProductCard(
     analysis: VerifiedDealAnalysis,
     isAlertActive: Boolean?,
     isSavedToMonitor: Boolean = false,
+    aiVerificationInProgress: Boolean = false,
+    aiVerificationQueued: Boolean = false,
     onOpenAmazon: () -> Unit,
     onViewTrends: () -> Unit,
     onToggleTrackOrAlert: (() -> Unit)? = null,
@@ -319,7 +337,15 @@ fun DealProductCard(
                     sourceName = "AI Verified",
                     verified = analysis.aiSearchVerified,
                     verifiedIcon = Icons.Filled.AutoAwesome,
-                    modifier = Modifier.testTag("ai_verified_badge_$asin"),
+                    isLoading = aiVerificationInProgress,
+                    isQueued = aiVerificationQueued,
+                    modifier = Modifier.testTag(
+                        when {
+                            aiVerificationInProgress -> "ai_loading_badge_$asin"
+                            aiVerificationQueued && analysis.aiSearchVerified == null -> "ai_queued_badge_$asin"
+                            else -> "ai_verified_badge_$asin"
+                        },
+                    ),
                 )
             }
 

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.remote.AmazonProductListing
+import com.example.data.repository.AiQueueState
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.domain.DiscountVerifier
 import com.example.ui.MonitorLookupState
@@ -51,6 +52,7 @@ import com.example.ui.components.DealProductCard
 fun MonitoredItemsScreen(
     monitoredItems: List<TrackedItemWithHistory>,
     lookupState: MonitorLookupState,
+    aiQueueState: AiQueueState,
     isAddingItem: Boolean,
     onLookupQueryChange: (String) -> Unit,
     onSearchSpecificItems: () -> Unit,
@@ -269,6 +271,8 @@ fun MonitoredItemsScreen(
                         analysis = tracked.analysis,
                         isAlertActive = tracked.item.isAlertActive,
                         isSavedToMonitor = true,
+                        aiVerificationInProgress = aiQueueState.activeAsin == tracked.item.asin,
+                        aiVerificationQueued = aiQueueState.queuedAsins.contains(tracked.item.asin),
                         onOpenAmazon = { onOpenProductInAmazon(tracked.item.asin) },
                         onViewTrends = { onOpenItemSheet(tracked.item.asin) },
                         onToggleTrackOrAlert = {

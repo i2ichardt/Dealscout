@@ -335,4 +335,19 @@ class DealScoutLogicTest {
         assertTrue(requestedUrls.any { it.contains("page=2") })
         assertTrue(requestedUrls.any { it.contains("page=3") })
     }
+
+    @Test
+    fun `ai queue state tracks active plus queued items and default max results is bounded`() {
+        val emptyQueue = com.example.data.repository.AiQueueState()
+        assertEquals(0, emptyQueue.totalPending)
+
+        val activeQueue = com.example.data.repository.AiQueueState(
+            activeAsin = "B00U26V4VQ",
+            queuedAsins = setOf("B07YQ641NQ", "B08N5WRWNW"),
+        )
+        assertEquals(3, activeQueue.totalPending)
+
+        val settings = com.example.data.local.UserSettings()
+        assertEquals(25, settings.maxResultsPerQuery)
+    }
 }

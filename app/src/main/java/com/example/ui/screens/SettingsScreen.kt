@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,9 +42,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.local.UserSettings
 import com.example.data.local.WatchedQueryEntity
 import kotlin.math.roundToInt
@@ -54,6 +59,7 @@ fun SettingsScreen(
     onRequestNotificationPermission: () -> Unit,
     onMinDiscountChange: (Int) -> Unit,
     onVerifyHistoryChange: (Boolean) -> Unit,
+    onMaxResultsChange: (Int) -> Unit,
     onCheckIntervalChange: (Int) -> Unit,
     onNotificationsEnabledChange: (Boolean) -> Unit,
     onPreferAmazonAppChange: (Boolean) -> Unit,
@@ -63,6 +69,7 @@ fun SettingsScreen(
     onSendTestNotification: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var newQueryText by remember { mutableStateOf("") }
 
     Box(
@@ -150,6 +157,40 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("verify_history_switch"),
                             )
                         }
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Max Results Per Category",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = "Controls how many pages deep each category searches on Amazon.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = "${settings.maxResultsPerQuery}",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        Slider(
+                            value = settings.maxResultsPerQuery.toFloat(),
+                            onValueChange = { onMaxResultsChange(it.roundToInt()) },
+                            valueRange = 10f..100f,
+                            steps = 17,
+                            modifier = Modifier.testTag("max_results_slider"),
+                        )
                     }
                 }
             }
@@ -330,6 +371,51 @@ fun SettingsScreen(
                             Icon(Icons.Filled.NotificationsActive, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Send Test Price-Drop Notification")
+                        }
+                    }
+                }
+            }
+
+            // App & Updates Card
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "App & Updates",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Installed: DealScout v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val pkg = context.packageName
+                                val marketIntent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("market://details?id=$pkg"),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                val webIntent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://play.google.com/store/apps/details?id=$pkg"),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                runCatching { context.startActivity(marketIntent) }
+                                    .onFailure { runCatching { context.startActivity(webIntent) } }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("check_app_update_button"),
+                        ) {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Check for Updates on Google Play")
                         }
                     }
                 }

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.UserSettings
 import com.example.data.local.WatchedQueryEntity
+import com.example.data.repository.AiQueueState
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.domain.VerificationStatus
 import com.example.ui.DashboardActionState
@@ -77,6 +78,7 @@ fun DashboardScreen(
     watchedQueries: List<WatchedQueryEntity>,
     settings: UserSettings,
     dashboardState: DashboardActionState,
+    aiQueueState: AiQueueState,
     onlyAiVerified: Boolean,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
@@ -182,6 +184,15 @@ fun DashboardScreen(
             if (!hasNotificationPermission) {
                 item {
                     NotificationPermissionBanner(onAllow = onRequestNotificationPermission)
+                }
+            }
+
+            if (aiQueueState.totalPending > 0) {
+                item {
+                    AiVerificationQueueBanner(
+                        remainingCount = aiQueueState.totalPending,
+                        activeAsin = aiQueueState.activeAsin,
+                    )
                 }
             }
 
@@ -292,6 +303,8 @@ fun DashboardScreen(
                             analysis = tracked.analysis,
                             isAlertActive = tracked.item.isAlertActive,
                             isSavedToMonitor = tracked.item.isSpecificWatchlist,
+                            aiVerificationInProgress = aiQueueState.activeAsin == tracked.item.asin,
+                            aiVerificationQueued = aiQueueState.queuedAsins.contains(tracked.item.asin),
                             onOpenAmazon = { onOpenProductInAmazon(tracked.item.asin) },
                             onViewTrends = { onOpenItemSheet(tracked.item.asin) },
                             onToggleTrackOrAlert = {
@@ -516,6 +529,50 @@ private fun NotificationPermissionBanner(onAllow: () -> Unit) {
                 modifier = Modifier.testTag("grant_notifications_button"),
             ) {
                 Text(stringResource(R.string.enable_notifications_action))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiVerificationQueueBanner(
+    remainingCount: Int,
+    activeAsin: String?,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_queue_banner"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.2.dp,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (activeAsin != null) {
+                        "Auto-verifying $activeAsin via Google AI Search"
+                    } else {
+                        "Queued $remainingCount item(s) for Google AI verification"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                    text = "$remainingCount item(s) remaining in background queue",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                )
             }
         }
     }
