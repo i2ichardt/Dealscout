@@ -22,10 +22,12 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -60,6 +62,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.domain.AmazonAppNavigator
+import com.example.domain.VerificationStatus
 import com.example.ui.DealScoutViewModel
 import com.example.ui.components.AmazonCaptchaWebViewDialog
 import com.example.ui.components.GoogleAiBackgroundHost
@@ -67,6 +70,7 @@ import com.example.ui.components.GoogleAiModeWebViewDialog
 import com.example.ui.components.ItemTrendBottomSheet
 import com.example.ui.components.TrackAsinDialog
 import com.example.ui.screens.AlertsLogScreen
+import com.example.ui.screens.AllTimeLowsScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.MonitoredItemsScreen
 import com.example.ui.screens.SettingsScreen
@@ -74,6 +78,7 @@ import com.example.ui.theme.DealScoutTheme
 import kotlinx.serialization.Serializable
 
 @Serializable data object DashboardRoute
+@Serializable data object AllTimeLowsRoute
 @Serializable data object MonitoredRoute
 @Serializable data object AlertsRoute
 @Serializable data object SettingsRoute
@@ -154,6 +159,10 @@ fun DealScoutApp() {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
 
+    val allTimeLowCount = remember(trackedItems) {
+        trackedItems.count { it.analysis.status == VerificationStatus.ALL_TIME_LOW }
+    }
+
     val destinations = remember {
         listOf(
             NavDestinationItem(
@@ -162,6 +171,13 @@ fun DealScoutApp() {
                 selectedIcon = Icons.Filled.Dashboard,
                 unselectedIcon = Icons.Outlined.Dashboard,
                 tag = "nav_dashboard",
+            ),
+            NavDestinationItem(
+                route = AllTimeLowsRoute,
+                labelRes = R.string.nav_all_time_lows,
+                selectedIcon = Icons.Filled.Verified,
+                unselectedIcon = Icons.Outlined.Verified,
+                tag = "nav_all_time_lows",
             ),
             NavDestinationItem(
                 route = MonitoredRoute,
@@ -223,7 +239,11 @@ fun DealScoutApp() {
                                     NavIconWithBadge(
                                         icon = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                         label = stringResource(dest.labelRes),
-                                        badgeCount = if (dest.route == AlertsRoute) unreadAlertCount else 0,
+                                        badgeCount = when (dest.route) {
+                                            AlertsRoute -> unreadAlertCount
+                                            AllTimeLowsRoute -> allTimeLowCount
+                                            else -> 0
+                                        },
                                     )
                                 },
                                 label = { Text(stringResource(dest.labelRes)) },
@@ -250,7 +270,11 @@ fun DealScoutApp() {
                                     NavIconWithBadge(
                                         icon = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                         label = stringResource(dest.labelRes),
-                                        badgeCount = if (dest.route == AlertsRoute) unreadAlertCount else 0,
+                                        badgeCount = when (dest.route) {
+                                            AlertsRoute -> unreadAlertCount
+                                            AllTimeLowsRoute -> allTimeLowCount
+                                            else -> 0
+                                        },
                                     )
                                 },
                                 label = { Text(stringResource(dest.labelRes)) },
@@ -278,6 +302,20 @@ fun DealScoutApp() {
                                 onToggleOnlyAiVerified = viewModel::setOnlyAiVerified,
                                 onScanNow = { viewModel.runManualScan() },
                                 onOpenSettings = { navigateTo(SettingsRoute) },
+                                onOpenProductInAmazon = openInAmazon,
+                                onOpenItemSheet = viewModel::openDetailSheet,
+                                onToggleItemAlert = viewModel::toggleItemAlert,
+                                onToggleSaveToMonitor = viewModel::toggleSaveToMonitor,
+                            )
+                        }
+
+                        composable<AllTimeLowsRoute> {
+                            AllTimeLowsScreen(
+                                trackedItems = trackedItems,
+                                aiQueueState = aiQueueState,
+                                isScanning = dashboardState.isScanning,
+                                onScanNow = { viewModel.runManualScan() },
+                                onBackToDashboard = { navigateTo(DashboardRoute) },
                                 onOpenProductInAmazon = openInAmazon,
                                 onOpenItemSheet = viewModel::openDetailSheet,
                                 onToggleItemAlert = viewModel::toggleItemAlert,

@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.example.data.local.PriceSnapshotEntity
 import com.example.data.remote.AmazonDirectService
 import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
@@ -221,7 +220,6 @@ fun DealProductCard(
     imageUrl: String?,
     rating: Float?,
     reviewCount: Int?,
-    snapshots: List<PriceSnapshotEntity>,
     analysis: VerifiedDealAnalysis,
     isAlertActive: Boolean?,
     isSavedToMonitor: Boolean = false,
@@ -356,7 +354,11 @@ fun DealProductCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                ) {
                     Row(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -388,13 +390,54 @@ fun DealProductCard(
                     }
                 }
 
-                if (snapshots.isNotEmpty()) {
-                    MiniPriceSparkline(
-                        snapshots = snapshots,
-                        modifier = Modifier
-                            .width(84.dp)
-                            .height(32.dp),
-                    )
+                val realSavingsCents = analysis.savingsFromAverageCents
+                if (realSavingsCents != null) {
+                    val savingsBg = when {
+                        realSavingsCents > 0 && analysis.status == VerificationStatus.ALL_TIME_LOW ->
+                            AllTimeLowCyan.copy(alpha = 0.14f)
+                        realSavingsCents > 0 ->
+                            VerifiedEmerald.copy(alpha = 0.14f)
+                        analysis.status == VerificationStatus.INFLATED_LIST_PRICE ->
+                            InflatedAmber.copy(alpha = 0.14f)
+                        else ->
+                            MaterialTheme.colorScheme.surfaceVariant
+                    }
+                    val savingsFg = when {
+                        realSavingsCents > 0 && analysis.status == VerificationStatus.ALL_TIME_LOW ->
+                            AllTimeLowCyan
+                        realSavingsCents > 0 ->
+                            VerifiedEmerald
+                        analysis.status == VerificationStatus.INFLATED_LIST_PRICE ->
+                            InflatedAmber
+                        else ->
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        color = savingsBg,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.testTag("deal_real_savings_$asin"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            Text(
+                                text = if (realSavingsCents > 0) {
+                                    "Save ${DiscountVerifier.formatPrice(realSavingsCents)}"
+                                } else {
+                                    "$0.00 saved"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = savingsFg,
+                            )
+                            Text(
+                                text = if (realSavingsCents > 0) "real savings" else "at/above avg",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = savingsFg.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
                 }
             }
 

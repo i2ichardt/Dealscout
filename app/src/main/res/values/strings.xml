@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">DealScout</string>
     <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_all_time_lows">Lows</string>
     <string name="nav_monitor">Monitor</string>
     <string name="nav_alerts">Alerts</string>
     <string name="nav_settings">Settings</string>

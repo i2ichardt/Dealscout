@@ -30,12 +30,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -66,12 +69,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class DashboardFilter(val label: String) {
-    ALL("All"),
-    VERIFIED_DEALS("Verified Deals"),
-    WARNINGS("Inflated MSRP"),
+private enum class DashboardFilter(val label: String, val tag: String) {
+    ALL("All", "dashboard_tab_all"),
+    ALL_TIME_LOWS("All-Time Lows", "dashboard_tab_all_time_lows"),
+    VERIFIED_DEALS("Verified Deals", "dashboard_tab_verified"),
+    WARNINGS("Inflated MSRP", "dashboard_tab_inflated"),
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     trackedItems: List<TrackedItemWithHistory>,
@@ -95,11 +100,17 @@ fun DashboardScreen(
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     val timeFmt = remember { SimpleDateFormat("MMM d, h:mm a", Locale.US) }
 
+    val allTimeLowCount = remember(trackedItems) {
+        trackedItems.count { it.analysis.status == VerificationStatus.ALL_TIME_LOW }
+    }
     val verifiedDealsCount = remember(trackedItems) {
         trackedItems.count {
             it.analysis.status == VerificationStatus.GENUINE_DEAL ||
                 it.analysis.status == VerificationStatus.ALL_TIME_LOW
         }
+    }
+    val inflatedCount = remember(trackedItems) {
+        trackedItems.count { it.analysis.status == VerificationStatus.INFLATED_LIST_PRICE }
     }
     val aiVerifiedCount = remember(trackedItems) {
         trackedItems.count { it.analysis.isVerifiedByAi }
@@ -112,6 +123,7 @@ fun DashboardScreen(
         trackedItems.filter { entry ->
             val matchesStatus = when (activeFilter) {
                 DashboardFilter.ALL -> true
+                DashboardFilter.ALL_TIME_LOWS -> entry.analysis.status == VerificationStatus.ALL_TIME_LOW
                 DashboardFilter.VERIFIED_DEALS -> entry.analysis.meetsThreshold
                 DashboardFilter.WARNINGS -> entry.analysis.status == VerificationStatus.INFLATED_LIST_PRICE
             }
@@ -160,7 +172,8 @@ fun DashboardScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp),
+                .widthIn(max = 760.dp)
+                .testTag("dashboard_list"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -237,12 +250,30 @@ fun DashboardScreen(
                             .testTag("filter_verified_any_source_toggle"),
                     )
 
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(DashboardFilter.entries) { filter ->
-                            FilterChip(
+                    val selectedTabIdx = DashboardFilter.entries.indexOf(activeFilter).coerceAtLeast(0)
+                    SecondaryScrollableTabRow(
+                        selectedTabIndex = selectedTabIdx,
+                        edgePadding = 0.dp,
+                        containerColor = Color.Transparent,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        DashboardFilter.entries.forEach { filter ->
+                            val tabCount = when (filter) {
+                                DashboardFilter.ALL -> trackedItems.size
+                                DashboardFilter.ALL_TIME_LOWS -> allTimeLowCount
+                                DashboardFilter.VERIFIED_DEALS -> trackedItems.count { it.analysis.meetsThreshold }
+                                DashboardFilter.WARNINGS -> inflatedCount
+                            }
+                            Tab(
                                 selected = activeFilter == filter,
                                 onClick = { activeFilter = filter },
-                                label = { Text(filter.label) },
+                                text = {
+                                    Text(
+                                        text = "${filter.label} ($tabCount)",
+                                        maxLines = 1,
+                                    )
+                                },
+                                modifier = Modifier.testTag(filter.tag),
                             )
                         }
                     }
@@ -299,7 +330,6 @@ fun DashboardScreen(
                             imageUrl = tracked.item.imageUrl,
                             rating = tracked.item.rating,
                             reviewCount = tracked.item.reviewCount,
-                            snapshots = tracked.snapshots,
                             analysis = tracked.analysis,
                             isAlertActive = tracked.item.isAlertActive,
                             isSavedToMonitor = tracked.item.isSpecificWatchlist,

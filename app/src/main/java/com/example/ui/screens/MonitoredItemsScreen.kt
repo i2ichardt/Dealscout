@@ -267,7 +267,6 @@ fun MonitoredItemsScreen(
                         imageUrl = tracked.item.imageUrl,
                         rating = tracked.item.rating,
                         reviewCount = tracked.item.reviewCount,
-                        snapshots = tracked.snapshots,
                         analysis = tracked.analysis,
                         isAlertActive = tracked.item.isAlertActive,
                         isSavedToMonitor = true,
