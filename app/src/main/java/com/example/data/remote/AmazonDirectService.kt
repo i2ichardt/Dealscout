@@ -103,6 +103,17 @@ class AmazonDirectService(
             return "https://m.media-amazon.com/images/P/$clean.01._SCLZZZZZZZ_.jpg"
         }
 
+        fun secondaryAsinFallbackImageUrl(asin: String): String? {
+            val clean = asin.trim().uppercase()
+            if (!Regex("^[A-Z0-9]{10}$").matches(clean)) return null
+            return "https://images-na.ssl-images-amazon.com/images/P/$clean.01.LZZZZZZZ.jpg"
+        }
+
+        fun isFallbackAsinUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return true
+            return url.contains("/images/P/", ignoreCase = true)
+        }
+
         fun normalizeImageUrl(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
             var cleaned = raw.trim()
@@ -124,9 +135,10 @@ class AmazonDirectService(
             if (lower.contains("transparent-pixel") ||
                 lower.contains("grey-pixel") ||
                 lower.contains("white-pixel") ||
-                lower.contains("1x1") ||
+                lower.contains("_1x1") ||
+                lower.contains("1x1_") ||
+                lower.contains("1x1.") ||
                 lower.contains("spinner") ||
-                lower.contains("loading") ||
                 lower.contains("/images/g/") ||
                 lower.contains("/images/s/") ||
                 lower.endsWith(".gif")
@@ -141,35 +153,65 @@ class AmazonDirectService(
         query: String,
         minDiscountPercent: Int,
         filterByDiscountOnAmazon: Boolean = true,
+        maxPages: Int = 1,
     ): AmazonFetchResult<List<AmazonProductListing>> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim().ifBlank { "board games" }
         val encoded = URLEncoder.encode(cleanQuery, StandardCharsets.UTF_8.name())
-        val searchUrl = if (filterByDiscountOnAmazon && minDiscountPercent >= 5) {
+        val usePctFilter = filterByDiscountOnAmazon && minDiscountPercent >= 5
+        val baseUrl = if (usePctFilter) {
             "$BASE_URL/s?k=$encoded&pct-off=${minDiscountPercent.coerceIn(5, 90)}-99"
         } else {
             "$BASE_URL/s?k=$encoded"
         }
+        val fallbackBaseUrl = "$BASE_URL/s?k=$encoded"
 
-        val primaryResult = executeGet(searchUrl)
-        when (primaryResult) {
-            is AmazonFetchResult.CaptchaRequired -> return@withContext primaryResult
-            is AmazonFetchResult.Error -> return@withContext primaryResult
-            is AmazonFetchResult.Success -> {
-                var parsed = parseSearchHtml(primaryResult.data, cleanQuery)
-                // If Amazon's pct-off filter returns empty, retry general keyword search so local verifier can inspect deals
-                if (parsed.isEmpty() && filterByDiscountOnAmazon && minDiscountPercent >= 5) {
-                    val fallbackUrl = "$BASE_URL/s?k=$encoded"
-                    when (val fallbackResult = executeGet(fallbackUrl)) {
-                        is AmazonFetchResult.Success -> {
-                            parsed = parseSearchHtml(fallbackResult.data, cleanQuery)
-                        }
-                        is AmazonFetchResult.CaptchaRequired -> return@withContext fallbackResult
-                        is AmazonFetchResult.Error -> Unit
+        val totalPages = maxPages.coerceIn(1, 5)
+        val combined = LinkedHashMap<String, AmazonProductListing>()
+        var activeBaseUrl = baseUrl
+
+        for (page in 1..totalPages) {
+            val pageUrl = if (page == 1) activeBaseUrl else "$activeBaseUrl&page=$page"
+            when (val pageResult = executeGet(pageUrl)) {
+                is AmazonFetchResult.CaptchaRequired -> {
+                    return@withContext if (combined.isNotEmpty()) {
+                        AmazonFetchResult.Success(combined.values.toList())
+                    } else {
+                        pageResult
                     }
                 }
-                AmazonFetchResult.Success(parsed)
+                is AmazonFetchResult.Error -> {
+                    return@withContext if (combined.isNotEmpty()) {
+                        AmazonFetchResult.Success(combined.values.toList())
+                    } else {
+                        pageResult
+                    }
+                }
+                is AmazonFetchResult.Success -> {
+                    var parsed = parseSearchHtml(pageResult.data, cleanQuery)
+                    if (page == 1 && parsed.isEmpty() && usePctFilter) {
+                        when (val fallbackResult = executeGet(fallbackBaseUrl)) {
+                            is AmazonFetchResult.Success -> {
+                                activeBaseUrl = fallbackBaseUrl
+                                parsed = parseSearchHtml(fallbackResult.data, cleanQuery)
+                            }
+                            is AmazonFetchResult.CaptchaRequired -> return@withContext fallbackResult
+                            is AmazonFetchResult.Error -> Unit
+                        }
+                    }
+                    if (parsed.isEmpty()) break
+                    var addedOnPage = 0
+                    for (item in parsed) {
+                        if (!combined.containsKey(item.asin)) {
+                            combined[item.asin] = item
+                            addedOnPage++
+                        }
+                    }
+                    if (addedOnPage == 0) break
+                }
             }
         }
+
+        AmazonFetchResult.Success(combined.values.toList())
     }
 
     suspend fun fetchProductPage(
@@ -242,20 +284,21 @@ class AmazonDirectService(
             .sortedBy { it.range.first }
             .distinctBy { it.range.first }
             .toList()
-        val matches = rawMatches.ifEmpty { legacySplitRegex.findAll(html).toList() }
+        val dedupedMatches = rawMatches.ifEmpty { legacySplitRegex.findAll(html).toList() }
+            .distinctBy { m -> m.groupValues.drop(1).firstOrNull { it.length == 10 } ?: m.range.first.toString() }
 
-        for (i in matches.indices) {
-            val match = matches[i]
+        for (i in dedupedMatches.indices) {
+            val match = dedupedMatches[i]
             val asin = match.groupValues.drop(1).firstOrNull { it.length == 10 } ?: continue
             if (!seenAsins.add(asin)) continue
 
             val startIdx = match.range.first
-            val endIdx = if (i + 1 < matches.size) {
-                matches[i + 1].range.first
+            val endIdx = if (i + 1 < dedupedMatches.size) {
+                dedupedMatches[i + 1].range.first
             } else {
-                minOf(html.length, startIdx + 24_000)
+                minOf(html.length, startIdx + 64_000)
             }
-            val block = html.substring(startIdx, minOf(endIdx, startIdx + 24_000))
+            val block = html.substring(startIdx, minOf(endIdx, startIdx + 64_000))
 
             val title = extractFirstGroup(
                 block,
@@ -436,12 +479,21 @@ class AmazonDirectService(
             }
         }
 
-        // 4. Fallback to any direct /images/I/ or /images/W/.../images/I/ URL in attributes or embedded data
+        // 4. Fallback to CSS background-image:url(...) or unescaped direct /images/I/ or /images/P/ media URLs
+        val unescapedBlock = block
+            .replace("\\u002F", "/")
+            .replace("\\/", "/")
         val directMedia = Regex(
-            """((?:https?:)?//(?:m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|ecx\.images-amazon\.com)(?:/images/W/[^/"'\s\\<>]+)?/images/[IP]/[^"'\s\\<>]+?\.(?:jpg|jpeg|png|webp))""",
+            """((?:https?:)?//(?:m\.media-amazon\.com|images-[a-z]{2}\.ssl-images-amazon\.com|ecx\.images-amazon\.com)(?:/images/W/[^/"'\s\\<>]+)?/images/[IP]/[^"'\s\\<>)]+?\.(?:jpg|jpeg|png|webp)[^"'\s\\<>)]*)""",
             RegexOption.IGNORE_CASE,
-        ).find(block)?.groupValues?.getOrNull(1)
+        ).find(unescapedBlock)?.groupValues?.getOrNull(1)
         normalizeImageUrl(directMedia)?.let { return it }
+
+        val bgImage = Regex(
+            """background-image\s*:\s*url\(\s*['"]?([^'")]+)['"]?\s*\)""",
+            RegexOption.IGNORE_CASE,
+        ).find(unescapedBlock)?.groupValues?.getOrNull(1)
+        normalizeImageUrl(bgImage)?.let { return it }
 
         return asinFallbackImageUrl(asin)
     }

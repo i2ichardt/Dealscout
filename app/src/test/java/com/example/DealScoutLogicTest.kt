@@ -283,4 +283,56 @@ class DealScoutLogicTest {
             }
         }
     }
+
+    @Test
+    fun `searchDeals paginates across multiple pages and extracts escaped or 1x1-id image URLs`() = kotlinx.coroutines.test.runTest {
+        val requestedUrls = mutableListOf<String>()
+        val page1Html = """
+            <div data-asin="B000000001" data-component-type="s-search-result">
+                <h2><a href="/dp/B000000001"><span>Page One Item</span></a></h2>
+                <img class="s-image" src="https://m.media-amazon.com/images/I/611x1AbCdEL._AC_UL320_.jpg" />
+                <span class="a-price"><span class="a-offscreen">$19.99</span></span>
+            </div>
+        """.trimIndent()
+        val page2Html = """
+            <div data-asin="B000000002" data-component-type="s-search-result">
+                <h2><a href="/dp/B000000002"><span>Page Two Item</span></a></h2>
+                <script>var data={"img":"https:\u002F\u002Fm.media-amazon.com\u002Fimages\u002FI\u002F81pageTwo._AC_UL320_.jpg"};</script>
+                <span class="a-price"><span class="a-offscreen">$29.99</span></span>
+            </div>
+        """.trimIndent()
+
+        val fakeClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                requestedUrls.add(url)
+                val body = when {
+                    url.contains("page=2") -> page2Html
+                    url.contains("page=3") -> "<html></html>"
+                    else -> page1Html
+                }
+                okhttp3.Response.Builder()
+                    .request(chain.request())
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(with(okhttp3.ResponseBody.Companion) { body.toResponseBody(null) })
+                    .build()
+            }
+            .build()
+
+        val result = AmazonDirectService(fakeClient).searchDeals(
+            query = "board games",
+            minDiscountPercent = 20,
+            filterByDiscountOnAmazon = true,
+            maxPages = 3,
+        )
+        assertTrue(result is com.example.data.remote.AmazonFetchResult.Success)
+        val items = (result as com.example.data.remote.AmazonFetchResult.Success).data
+        assertEquals(2, items.size)
+        assertEquals("https://m.media-amazon.com/images/I/611x1AbCdEL._AC_UL320_.jpg", items[0].imageUrl)
+        assertEquals("https://m.media-amazon.com/images/I/81pageTwo._AC_UL320_.jpg", items[1].imageUrl)
+        assertTrue(requestedUrls.any { it.contains("page=2") })
+        assertTrue(requestedUrls.any { it.contains("page=3") })
+    }
 }

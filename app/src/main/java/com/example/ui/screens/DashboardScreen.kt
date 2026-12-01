@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -62,7 +61,6 @@ import com.example.data.repository.TrackedItemWithHistory
 import com.example.domain.VerificationStatus
 import com.example.ui.DashboardActionState
 import com.example.ui.components.DealProductCard
-import com.example.ui.components.PriceHistoryChart
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -85,8 +83,6 @@ fun DashboardScreen(
     onToggleOnlyAiVerified: (Boolean) -> Unit,
     onScanNow: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenTrackDialog: () -> Unit,
-    onSelectTrendAsin: (String) -> Unit,
     onOpenProductInAmazon: (String) -> Unit,
     onOpenItemSheet: (String) -> Unit,
     onToggleItemAlert: (String, Boolean) -> Unit,
@@ -155,11 +151,6 @@ fun DashboardScreen(
             .distinct()
     }
 
-    val spotlightItem = remember(trackedItems, dashboardState.selectedTrendAsin) {
-        trackedItems.firstOrNull { it.item.asin == dashboardState.selectedTrendAsin }
-            ?: trackedItems.firstOrNull()
-    }
-
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -185,67 +176,12 @@ fun DashboardScreen(
                     isScanning = dashboardState.isScanning,
                     timeFormat = timeFmt,
                     onScanNow = onScanNow,
-                    onOpenTrackDialog = onOpenTrackDialog,
                 )
             }
 
             if (!hasNotificationPermission) {
                 item {
                     NotificationPermissionBanner(onAllow = onRequestNotificationPermission)
-                }
-            }
-
-            if (spotlightItem != null) {
-                item {
-                    Card(
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "Historical Price Trends",
-                                    style = MaterialTheme.typography.titleLarge,
-                                )
-                                Text(
-                                    text = "${spotlightItem.snapshots.size} pts",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-
-                            if (trackedItems.size > 1) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(trackedItems, key = { it.item.asin }) { entry ->
-                                        FilterChip(
-                                            selected = entry.item.asin == spotlightItem.item.asin,
-                                            onClick = { onSelectTrendAsin(entry.item.asin) },
-                                            label = {
-                                                Text(
-                                                    text = entry.item.title.take(20),
-                                                    maxLines = 1,
-                                                )
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-
-                            PriceHistoryChart(
-                                snapshots = spotlightItem.snapshots,
-                                historicalAvgCents = spotlightItem.analysis.historicalAvgCents,
-                                thresholdPriceCents = spotlightItem.item.targetPriceCents,
-                            )
-                        }
-                    }
                 }
             }
 
@@ -430,7 +366,6 @@ private fun HeroBannerCard(
     isScanning: Boolean,
     timeFormat: SimpleDateFormat,
     onScanNow: () -> Unit,
-    onOpenTrackDialog: () -> Unit,
 ) {
     Card(
         shape = MaterialTheme.shapes.large,
@@ -491,44 +426,29 @@ private fun HeroBannerCard(
                     HeroStatPill("Threshold", "$minDiscountPercent%+", Modifier.weight(1f))
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Button(
+                    onClick = onScanNow,
+                    enabled = !isScanning,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF10B981),
+                        contentColor = Color(0xFF04261D),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("scan_amazon_button"),
                 ) {
-                    Button(
-                        onClick = onScanNow,
-                        enabled = !isScanning,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF10B981),
-                            contentColor = Color(0xFF04261D),
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("scan_amazon_button"),
-                    ) {
-                        if (isScanning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = Color(0xFF04261D),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.scanning_amazon))
-                        } else {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.scan_now), fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenTrackDialog,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                        modifier = Modifier.testTag("hero_track_asin_button"),
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("ASIN")
+                    if (isScanning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color(0xFF04261D),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.scanning_amazon))
+                    } else {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.scan_now), fontWeight = FontWeight.Bold)
                     }
                 }
             }

@@ -64,6 +64,7 @@ class DealScoutApplication : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(imageHttpClient)
+            .allowHardware(false)
             .crossfade(true)
             .respectCacheHeaders(false)
             .build()

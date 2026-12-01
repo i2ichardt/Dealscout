@@ -469,14 +469,23 @@ fun AmazonProductThumbnail(
     val fallbackAsinUrl = remember(asin) {
         AmazonDirectService.asinFallbackImageUrl(asin)
     }
+    val secondaryFallbackUrl = remember(asin) {
+        AmazonDirectService.secondaryAsinFallbackImageUrl(asin)
+    }
     var activeUrl by remember(primaryUrl) { mutableStateOf(primaryUrl) }
     var showImageFallback by remember(primaryUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
 
     fun handleInvalidOrFailedLoad() {
-        if (fallbackAsinUrl != null && activeUrl != fallbackAsinUrl) {
-            activeUrl = fallbackAsinUrl
-        } else {
-            showImageFallback = true
+        when {
+            fallbackAsinUrl != null && activeUrl != fallbackAsinUrl && activeUrl != secondaryFallbackUrl -> {
+                activeUrl = fallbackAsinUrl
+            }
+            secondaryFallbackUrl != null && activeUrl != secondaryFallbackUrl -> {
+                activeUrl = secondaryFallbackUrl
+            }
+            else -> {
+                showImageFallback = true
+            }
         }
     }
 

@@ -417,7 +417,7 @@ class DealRepository(
         }
 
         for (wq in activeQueries) {
-            when (val res = amazonService.searchDeals(wq.query, settings.minDiscountPercent, filterByDiscountOnAmazon = true)) {
+            when (val res = amazonService.searchDeals(wq.query, settings.minDiscountPercent, filterByDiscountOnAmazon = true, maxPages = 3)) {
                 is AmazonFetchResult.CaptchaRequired -> {
                     return ScanSummary(scannedItems, scannedQueries, alertsTriggered, captchaUrl = res.url)
                 }
@@ -425,6 +425,7 @@ class DealRepository(
                 is AmazonFetchResult.Success -> {
                     scannedQueries++
                     var dealMatches = 0
+                    var imageBackfillAttempts = 0
 
                     val onSaleCandidates = res.data.filter { listing ->
                         val ref = listing.listPriceCents
@@ -442,10 +443,10 @@ class DealRepository(
                     }.ifEmpty {
                         res.data.filter { (it.listPriceCents ?: 0) > it.currentPriceCents }
                     }.ifEmpty {
-                        res.data.take(12)
+                        res.data.take(30)
                     }
 
-                    val candidateLimit = if (shouldVerify) 15 else 25
+                    val candidateLimit = if (shouldVerify) 25 else 60
                     for (candidate in onSaleCandidates.take(candidateLimit)) {
                         scannedItems++
                         val existing = dao.getTrackedItemByAsin(candidate.asin)
@@ -506,12 +507,34 @@ class DealRepository(
                             if (analysis.meetsThreshold || (!shouldVerify && analysis.claimedDiscountPercent >= settings.minDiscountPercent)) {
                                 dealMatches++
                             }
+                            val existingNormalized = AmazonDirectService.normalizeImageUrl(existing?.imageUrl)
+                            val candidateNormalized = AmazonDirectService.normalizeImageUrl(candidate.imageUrl)
+                            var resolvedImageUrl = when {
+                                candidateNormalized != null && !AmazonDirectService.isFallbackAsinUrl(candidateNormalized) -> candidateNormalized
+                                existingNormalized != null && !AmazonDirectService.isFallbackAsinUrl(existingNormalized) -> existingNormalized
+                                else -> null
+                            }
+                            if (resolvedImageUrl == null && imageBackfillAttempts < 8) {
+                                imageBackfillAttempts++
+                                when (val prodRes = amazonService.fetchProductPage(candidate.asin, wq.label)) {
+                                    is AmazonFetchResult.Success -> {
+                                        val dpImage = AmazonDirectService.normalizeImageUrl(prodRes.data.imageUrl)
+                                        if (dpImage != null) {
+                                            resolvedImageUrl = dpImage
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                            val finalImageUrl = resolvedImageUrl
+                                ?: candidateNormalized
+                                ?: existingNormalized
+                                ?: AmazonDirectService.asinFallbackImageUrl(candidate.asin)
+
                             val entity = TrackedItemEntity(
                                 asin = candidate.asin,
                                 title = candidate.title,
-                                imageUrl = AmazonDirectService.normalizeImageUrl(candidate.imageUrl)
-                                    ?: AmazonDirectService.normalizeImageUrl(existing?.imageUrl)
-                                    ?: AmazonDirectService.asinFallbackImageUrl(candidate.asin),
+                                imageUrl = finalImageUrl,
                                 categoryQuery = wq.label,
                                 currentPriceCents = candidate.currentPriceCents,
                                 listPriceCents = candidate.listPriceCents ?: existing?.listPriceCents,

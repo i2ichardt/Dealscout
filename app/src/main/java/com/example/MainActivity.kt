@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Notifications
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -212,18 +210,6 @@ fun DealScoutApp() {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            floatingActionButton = {
-                if (currentDestination?.hasRoute(DashboardRoute::class) == true) {
-                    FloatingActionButton(
-                        onClick = { showTrackDialog = true },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag("fab_track_asin"),
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Track Amazon item")
-                    }
-                }
-            },
             bottomBar = {
                 if (!useNavRail) {
                     NavigationBar {
@@ -290,8 +276,6 @@ fun DealScoutApp() {
                                 onToggleOnlyAiVerified = viewModel::setOnlyAiVerified,
                                 onScanNow = { viewModel.runManualScan() },
                                 onOpenSettings = { navigateTo(SettingsRoute) },
-                                onOpenTrackDialog = { showTrackDialog = true },
-                                onSelectTrendAsin = viewModel::selectTrendAsin,
                                 onOpenProductInAmazon = openInAmazon,
                                 onOpenItemSheet = viewModel::openDetailSheet,
                                 onToggleItemAlert = viewModel::toggleItemAlert,
