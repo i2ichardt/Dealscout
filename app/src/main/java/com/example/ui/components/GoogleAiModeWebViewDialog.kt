@@ -75,28 +75,37 @@ fun GoogleAiModeWebViewDialog(
     var statusText by remember { mutableStateOf("Opening Google Search AI Mode...") }
     var alreadyParsed by remember { mutableStateOf(false) }
 
-    fun inspectDomText() {
+    fun inspectDomText(forceAcceptUnstable: Boolean = false) {
         val wv = webViewRef ?: return
         if (alreadyParsed) return
         wv.evaluateJavascript("(function(){ return document.body ? document.body.innerText : ''; })()") { raw ->
             if (alreadyParsed || raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
             val plainText = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull() ?: return@evaluateJavascript
-            val parsed = GoogleAiModeParser.parseFromPageText(plainText, asin)
+            val parsed = GoogleAiModeParser.parseFromPageText(
+                pageText = plainText,
+                expectedAsin = asin,
+                expectedCurrentPriceCents = currentPriceCents,
+            )
             if (parsed != null) {
-                alreadyParsed = true
-                onResultParsed(parsed)
+                val isJsonResult = !parsed.summary.equals("Parsed from Google Search AI Mode.", ignoreCase = true)
+                if (isJsonResult || forceAcceptUnstable || plainText.length > 260) {
+                    alreadyParsed = true
+                    onResultParsed(parsed)
+                }
             }
         }
     }
 
-    // Automatically poll Google AI Mode streamed response once page loads
+    // Automatically poll Google AI Mode streamed response once page loads (faster initial cadence)
     LaunchedEffect(pageLoaded, webViewRef) {
         if (!pageLoaded) return@LaunchedEffect
         statusText = "Scanning Google AI Mode answer automatically..."
-        repeat(24) {
-            if (alreadyParsed) return@LaunchedEffect
-            inspectDomText()
-            delay(1500L)
+        var elapsed = 0L
+        while (elapsed < 30_000L && !alreadyParsed) {
+            inspectDomText(forceAcceptUnstable = elapsed >= 8_000L)
+            val interval = if (elapsed < 6_000L) 600L else 1_100L
+            delay(interval)
+            elapsed += interval
         }
         if (!alreadyParsed) {
             statusText = "Sign in or wait for AI Mode to finish, then tap Extract Now."
@@ -210,10 +219,10 @@ fun GoogleAiModeWebViewDialog(
                             Text("Cancel")
                         }
                         Button(
-                            onClick = { inspectDomText() },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("ai_mode_extract_button"),
+                            onClick = { inspectDomText(forceAcceptUnstable = true) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_mode_extract_button"),
                         ) {
                             if (!pageLoaded) {
                                 CircularProgressIndicator(
@@ -273,8 +282,8 @@ fun GoogleAiBackgroundHost(
         wv.loadUrl(req.url)
 
         var elapsed = 0L
-        val pollMs = 1200L
-        while (elapsed < 22_000L && !req.deferred.isCompleted) {
+        var lastPlainFallbackKey: String? = null
+        while (elapsed < 18_000L && !req.deferred.isCompleted) {
             if (lastLoadedUrl.contains("accounts.google.com", ignoreCase = true) ||
                 lastLoadedUrl.contains("google.com/sorry", ignoreCase = true)
             ) {
@@ -282,7 +291,7 @@ fun GoogleAiBackgroundHost(
                 break
             }
 
-            if (pageFinishedRequestId == req.id || elapsed >= 3500L) {
+            if (pageFinishedRequestId == req.id || elapsed >= 1800L) {
                 val domText = evaluateDomTextSafe(wv)
                 if (domText.contains("unusual traffic", ignoreCase = true) ||
                     domText.contains("verify you are human", ignoreCase = true)
@@ -290,12 +299,28 @@ fun GoogleAiBackgroundHost(
                     req.deferred.complete(GoogleAiFetchOutcome.InteractiveAuthRequired(req.url))
                     break
                 }
-                val parsed = GoogleAiModeParser.parseFromPageText(domText, req.asin)
+                val parsed = GoogleAiModeParser.parseFromPageText(
+                    pageText = domText,
+                    expectedAsin = req.asin,
+                    expectedCurrentPriceCents = req.currentPriceCents,
+                )
                 if (parsed != null) {
-                    req.deferred.complete(GoogleAiFetchOutcome.Success(parsed))
-                    break
+                    val isPlainFallback = parsed.summary.equals("Parsed from Google Search AI Mode.", ignoreCase = true)
+                    if (!isPlainFallback) {
+                        req.deferred.complete(GoogleAiFetchOutcome.Success(parsed))
+                        break
+                    }
+                    // For streamed plain text, wait until parsed numbers stabilize across two polls
+                    // so we never lock in a partial price like "$4" before "$44.99" finishes streaming.
+                    val fallbackKey = "${parsed.averagePriceCents}|${parsed.lowestPriceCents}|${parsed.highestPriceCents}"
+                    if (fallbackKey == lastPlainFallbackKey || elapsed >= 12_000L) {
+                        req.deferred.complete(GoogleAiFetchOutcome.Success(parsed))
+                        break
+                    }
+                    lastPlainFallbackKey = fallbackKey
                 }
             }
+            val pollMs = if (elapsed < 5_000L) 550L else 950L
             delay(pollMs)
             elapsed += pollMs
         }
@@ -321,6 +346,24 @@ fun GoogleAiBackgroundHost(
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(
+                                view: WebView?,
+                                url: String?,
+                                favicon: android.graphics.Bitmap?,
+                            ) {
+                                super.onPageStarted(view, url, favicon)
+                                if (!url.isNullOrBlank()) {
+                                    lastLoadedUrl = url
+                                    if (url.contains("accounts.google.com", ignoreCase = true) ||
+                                        url.contains("google.com/sorry", ignoreCase = true)
+                                    ) {
+                                        currentRequestState?.let { req ->
+                                            req.deferred.complete(GoogleAiFetchOutcome.InteractiveAuthRequired(req.url))
+                                        }
+                                    }
+                                }
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 if (!url.isNullOrBlank()) lastLoadedUrl = url

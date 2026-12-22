@@ -21,6 +21,7 @@ sealed interface GoogleAiFetchOutcome {
 data class PendingAiSearchRequest(
     val id: Long,
     val asin: String,
+    val currentPriceCents: Int,
     val url: String,
     val deferred: CompletableDeferred<GoogleAiFetchOutcome>,
 )
@@ -51,7 +52,7 @@ class GoogleAiModeWebViewFetcher {
         asin: String,
         title: String,
         currentPriceCents: Int,
-        timeoutMs: Long = 22_000L,
+        timeoutMs: Long = 18_000L,
     ): GoogleAiFetchOutcome {
         if (!isHostAttached) {
             return GoogleAiFetchOutcome.Error(
@@ -79,6 +80,7 @@ class GoogleAiModeWebViewFetcher {
             val request = PendingAiSearchRequest(
                 id = requestCounter.incrementAndGet(),
                 asin = asin,
+                currentPriceCents = currentPriceCents,
                 url = targetUrl,
                 deferred = CompletableDeferred(),
             )

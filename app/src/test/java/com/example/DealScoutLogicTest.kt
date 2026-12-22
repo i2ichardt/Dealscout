@@ -672,4 +672,143 @@ class DealScoutLogicTest {
         assertEquals(VerificationStatus.ALL_TIME_LOW, analysis.status)
         assertEquals(2500, analysis.savingsFromAverageCents)
     }
+
+    @Test
+    fun `search parser ignores unit prices keeps adjacent main price decodes dollar entity and validates list price`() {
+        val html = """
+            <div data-asin="B00ACCUR01" data-component-type="s-search-result">
+                <h2><span>Sleeves Pack 100 Count</span></h2>
+                <img class="s-image" src="https://m.media-amazon.com/images/I/71sleeves._AC_UL320_.jpg" />
+                <span class="a-price"><span class="a-offscreen">$0.19/count</span></span>
+                <span class="a-price"><span class="a-offscreen">$18.99</span></span><span>($0.19/count)</span>
+                <span class="a-price a-text-price"><span class="a-offscreen">$12.00</span></span>
+            </div>
+            <div data-asin="B00ACCUR02" data-component-type="s-search-result">
+                <h2><span>Board Game Deluxe</span></h2>
+                <img class="s-image" src="https://m.media-amazon.com/images/I/71deluxe._AC_UL320_.jpg" />
+                <span class="a-price"><span class="a-offscreen">&#36;42.50</span></span>
+                <span class="a-price a-text-price"><span class="a-offscreen">$64.99</span></span>
+            </div>
+            <div data-asin="B00ACCUR03" data-component-type="s-search-result">
+                <h2><span>Foreign Currency Item</span></h2>
+                <img class="s-image" src="https://m.media-amazon.com/images/I/71cad._AC_UL320_.jpg" />
+                <span class="a-price"><span class="a-offscreen">CA$29.99</span></span>
+                <span class="a-price"><span class="a-offscreen">$24.00</span></span>
+                <span class="a-price a-text-price"><span class="a-offscreen">$999.00</span></span>
+            </div>
+        """.trimIndent()
+
+        val parsed = AmazonDirectService().parseSearchHtml(html, "boardgames")
+        assertEquals(3, parsed.size)
+
+        // Unit price skipped, adjacent main price kept, bogus smaller list price rejected
+        assertEquals(1899, parsed[0].currentPriceCents)
+        assertNull(parsed[0].listPriceCents)
+
+        // HTML entity &#36; decoded cleanly
+        assertEquals(4250, parsed[1].currentPriceCents)
+        assertEquals(6499, parsed[1].listPriceCents)
+
+        // Foreign currency skipped and >10x bogus list price rejected
+        assertEquals(2400, parsed[2].currentPriceCents)
+        assertNull(parsed[2].listPriceCents)
+    }
+
+    @Test
+    fun `product parser scopes to Buy Box and supports priceToPay whole plus fraction fallback`() {
+        val html = """
+            <html>
+                <span id="productTitle">Azul Board Game</span>
+                <div id="corePriceDisplay_desktop_feature_div">
+                    <span class="a-price priceToPay" data-a-color="price">
+                        <span class="a-price-whole">27</span><span class="a-price-decimal">.</span><span class="a-price-fraction">49</span>
+                    </span>
+                    <span class="basisPrice"><span class="a-offscreen">$39.99</span></span>
+                </div>
+                <div id="buybox">
+                    <span class="a-price"><span class="a-offscreen">$99.00</span></span>
+                </div>
+            </html>
+        """.trimIndent()
+
+        val parsed = AmazonDirectService().parseProductHtml(html, "B077MZ2MPW", "Boardgames")
+        assertNotNull(parsed)
+        assertEquals(2749, parsed!!.currentPriceCents)
+        assertEquals(3999, parsed.listPriceCents)
+    }
+
+    @Test
+    fun `fetchProductPage fails fast on HTTP 404 without retrying`() = kotlinx.coroutines.test.runTest {
+        var dpCalls = 0
+        val fakeClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                val (code, body) = if (url == "https://www.amazon.com/") {
+                    200 to "<html></html>"
+                } else {
+                    dpCalls++
+                    404 to "<html>Not Found</html>"
+                }
+                okhttp3.Response.Builder()
+                    .request(chain.request())
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("Mock")
+                    .body(with(okhttp3.ResponseBody.Companion) { body.toResponseBody(null) })
+                    .build()
+            }
+            .build()
+
+        val res = AmazonDirectService(fakeClient).fetchProductPage("B000000404")
+        assertTrue(res is com.example.data.remote.AmazonFetchResult.Error)
+        assertEquals(1, dpCalls)
+    }
+
+    @Test
+    fun `google AI parser rejects mismatched ASIN outliers and incoherent bounds and parses natural phrasing`() {
+        val mixedJson = """
+            {"asin":"B00OTHER99","averagePriceUsd":49.99,"lowestPriceUsd":29.99,"highestPriceUsd":59.99}
+            {"asin":"B00U26V4VQ","averagePriceUsd":999.00,"lowestPriceUsd":10.00,"highestPriceUsd":1200.00}
+            {"asin":"B00U26V4VQ","averagePriceUsd":44.00,"lowestPriceUsd":55.00,"highestPriceUsd":30.00,"summary":"Valid avg."}
+        """.trimIndent()
+        val parsedJson = GoogleAiModeParser.parseFromPageText(
+            pageText = mixedJson,
+            expectedAsin = "B00U26V4VQ",
+            expectedCurrentPriceCents = 3000,
+        )
+        assertNotNull(parsedJson)
+        assertEquals("B00U26V4VQ", parsedJson!!.asin)
+        assertEquals(4400, parsedJson.averagePriceCents)
+        assertNull(parsedJson.lowestPriceCents) // 55.00 > 44.00 avg rejected
+        assertNull(parsedJson.highestPriceCents) // 30.00 < 44.00 avg rejected
+
+        val naturalText = "This game usually sells for $48.00 on Amazon, with an all-time low of $26.99 and a peak of $59.99."
+        val parsedNatural = GoogleAiModeParser.parseFromPageText(
+            pageText = naturalText,
+            expectedAsin = "B00U26V4VQ",
+            expectedCurrentPriceCents = 3000,
+        )
+        assertNotNull(parsedNatural)
+        assertEquals(4800, parsedNatural!!.averagePriceCents)
+        assertEquals(2699, parsedNatural.lowestPriceCents)
+    }
+
+    @Test
+    fun `discount verifier uses outlier-resistant median for local snapshots and non-AI wording`() {
+        val snaps = listOf(
+            PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 4000, listPriceCents = null, recordedAtMs = 1L, source = "AMAZON_SEARCH"),
+            PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 4100, listPriceCents = null, recordedAtMs = 2L, source = "AMAZON_SEARCH"),
+            PriceSnapshotEntity(asin = "B00U26V4VQ", priceCents = 25000, listPriceCents = null, recordedAtMs = 3L, source = "AMAZON_SEARCH"),
+        )
+        val analysis = DiscountVerifier.analyze(
+            currentPriceCents = 2900,
+            listPriceCents = 4500,
+            snapshots = snaps,
+            minDiscountPercent = 25,
+            verifyAgainstHistory = true,
+        )
+        assertEquals(4100, analysis.historicalAvgCents)
+        assertEquals(VerificationStatus.ALL_TIME_LOW, analysis.status)
+        assertFalse(analysis.explanation.startsWith("AI verified"))
+    }
 }

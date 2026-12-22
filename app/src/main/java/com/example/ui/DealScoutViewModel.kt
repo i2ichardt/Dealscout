@@ -76,6 +76,7 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     val onlyAiVerified: StateFlow<Boolean> = _onlyAiVerified.asStateFlow()
 
     private var autoVerifyJob: Job? = null
+    private var monitorLookupJob: Job? = null
     @Volatile
     private var rescanAiRequested: Boolean = false
 
@@ -102,8 +103,9 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
     fun findSpecificItemsToMonitor() {
         val q = _monitorLookupState.value.query.trim()
         if (q.isBlank()) return
+        monitorLookupJob?.cancel()
         _monitorLookupState.update { it.copy(isSearching = true, errorMessage = null) }
-        viewModelScope.launch {
+        monitorLookupJob = viewModelScope.launch {
             when (val res = repository.findSpecificItemsOnAmazon(q)) {
                 is AmazonFetchResult.Success -> {
                     _monitorLookupState.update {
@@ -238,6 +240,7 @@ class DealScoutViewModel(application: Application) : AndroidViewModel(applicatio
             val summary = repository.runFullDealScan(
                 sendNotifications = !autoVerifyEnabled,
                 verifyHistory = false,
+                bypassCache = true,
                 onProgress = { step ->
                     _dashboardState.update { it.copy(scanProgressText = step) }
                 },

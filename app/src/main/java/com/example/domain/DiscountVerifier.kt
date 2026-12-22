@@ -69,8 +69,19 @@ object DiscountVerifier {
         }
 
         val claimedDiscount = percentOff(listPriceCents, currentPriceCents)
-        val validPrices = snapshots.map { it.priceCents }.filter { it > 0 }
-        val localAvg = if (validPrices.size >= 2) validPrices.average().roundToInt() else null
+        val validPrices = snapshots.map { it.priceCents }.filter { it > 0 }.sorted()
+        val localAvg = when {
+            validPrices.size >= 3 -> {
+                val mid = validPrices.size / 2
+                if (validPrices.size % 2 == 1) {
+                    validPrices[mid]
+                } else {
+                    ((validPrices[mid - 1] + validPrices[mid]) / 2.0).roundToInt()
+                }
+            }
+            validPrices.size == 2 -> validPrices.average().roundToInt()
+            else -> null
+        }
 
         val hasAiHistory = aiAvgCents != null && aiAvgCents > 0
         val aiDiscountPct = percentOff(aiAvgCents, currentPriceCents)
@@ -87,14 +98,16 @@ object DiscountVerifier {
         }
 
         val localLow = validPrices.minOrNull() ?: currentPriceCents
+        val validAiLow = aiLowCents?.takeIf { it > 0 && (histAvg == null || it <= histAvg) }
         val histLow = listOfNotNull(
             localLow,
-            aiLowCents?.takeIf { it > 0 },
+            validAiLow,
         ).minOrNull() ?: currentPriceCents
         val localHigh = validPrices.maxOrNull() ?: currentPriceCents
+        val validAiHigh = aiHighCents?.takeIf { it > 0 && (histAvg == null || it >= histAvg) }
         val histHigh = listOfNotNull(
             localHigh,
-            aiHighCents?.takeIf { it > 0 },
+            validAiHigh,
             listPriceCents,
         ).maxOrNull()
 
@@ -133,11 +146,12 @@ object DiscountVerifier {
                 else -> claimedDiscount >= minDiscountPercent || isGenuine
             }
 
+            val verifiedPrefix = if (hasAiHistory) "AI verified" else "Verified"
             val explanation = when (status) {
                 VerificationStatus.ALL_TIME_LOW ->
-                    "AI verified ${genuineDiscount}% off ($historySource avg ${formatPrice(histAvg)}) • Beats/matches low (${formatPrice(histLow)})."
+                    "$verifiedPrefix ${genuineDiscount}% off ($historySource avg ${formatPrice(histAvg)}) • Beats/matches low (${formatPrice(histLow)})."
                 VerificationStatus.GENUINE_DEAL ->
-                    "AI verified ${genuineDiscount}% off vs $historySource avg (${formatPrice(histAvg)})."
+                    "$verifiedPrefix ${genuineDiscount}% off vs $historySource avg (${formatPrice(histAvg)})."
                 VerificationStatus.INFLATED_LIST_PRICE ->
                     "Amazon lists ${claimedDiscount}% off, but $historySource avg is ${formatPrice(histAvg)} (only ${genuineDiscount}% real savings)."
                 VerificationStatus.REGULAR_PRICE ->
