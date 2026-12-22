@@ -70,7 +70,8 @@ import com.example.ui.theme.VerifiedEmerald
 @Composable
 fun VerificationBadge(
     status: VerificationStatus,
-    discountPercent: Int,
+    discountPercent: Int = 0,
+    showDiscount: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val (bg, fg, icon) = when (status) {
@@ -102,10 +103,10 @@ fun VerificationBadge(
     }
 
     val text = when {
-        discountPercent > 0 && (status == VerificationStatus.ALL_TIME_LOW || status == VerificationStatus.GENUINE_DEAL) ->
-            "${status.label} • -${discountPercent}%"
-        discountPercent > 0 && status == VerificationStatus.TRACKING_BASELINE ->
-            "Amazon Deal • -${discountPercent}%"
+        showDiscount && discountPercent > 0 && (status == VerificationStatus.ALL_TIME_LOW || status == VerificationStatus.GENUINE_DEAL) ->
+            "${status.label} • -${discountPercent}% real"
+        showDiscount && discountPercent > 0 && status == VerificationStatus.TRACKING_BASELINE ->
+            "Unverified • Amz List -${discountPercent}%"
         else -> status.label
     }
 
@@ -257,7 +258,6 @@ fun DealProductCard(
                 Column(modifier = Modifier.weight(1f)) {
                     VerificationBadge(
                         status = analysis.status,
-                        discountPercent = analysis.displayDiscountPercent,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -295,8 +295,16 @@ fun DealProductCard(
                     }
                 }
 
+                val hasHistory = analysis.hasPriceHistory
                 val displayDiscountPct = analysis.displayDiscountPercent
-                if (displayDiscountPct > 0) {
+                if (hasHistory || displayDiscountPct > 0) {
+                    val accentColor = when {
+                        hasHistory && (analysis.status == VerificationStatus.ALL_TIME_LOW) -> AllTimeLowCyan
+                        hasHistory && (analysis.aiSearchVerified == true || analysis.meetsThreshold) && displayDiscountPct > 0 -> VerifiedEmerald
+                        hasHistory && analysis.status == VerificationStatus.INFLATED_LIST_PRICE -> InflatedAmber
+                        hasHistory && displayDiscountPct > 0 -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                     Column(
                         horizontalAlignment = Alignment.End,
                         modifier = Modifier
@@ -304,20 +312,16 @@ fun DealProductCard(
                             .testTag("discount_percent_big_$asin"),
                     ) {
                         Text(
-                            text = "-${displayDiscountPct}%",
+                            text = if (displayDiscountPct > 0) "-${displayDiscountPct}%" else "0%",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.ExtraBold,
-                            color = when {
-                                analysis.aiSearchVerified == true || analysis.meetsThreshold -> VerifiedEmerald
-                                analysis.status == VerificationStatus.INFLATED_LIST_PRICE -> InflatedAmber
-                                else -> MaterialTheme.colorScheme.primary
-                            },
+                            color = accentColor,
                         )
                         Text(
-                            text = "OFF",
+                            text = if (hasHistory) "REAL OFF" else "AMZ LIST",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (hasHistory) accentColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -369,7 +373,11 @@ fun DealProductCard(
                             fontWeight = FontWeight.Bold,
                             color = if (analysis.meetsThreshold) VerifiedEmerald else MaterialTheme.colorScheme.onSurface,
                         )
-                        val struckPrice = analysis.listPriceCents ?: analysis.historicalAvgCents
+                        val struckPrice = if (analysis.hasPriceHistory) {
+                            analysis.historicalAvgCents
+                        } else {
+                            analysis.listPriceCents
+                        }
                         if (struckPrice != null && struckPrice > analysis.currentPriceCents) {
                             Text(
                                 text = DiscountVerifier.formatPrice(struckPrice),
@@ -381,21 +389,37 @@ fun DealProductCard(
                         }
                     }
                     if (analysis.historicalAvgCents != null) {
+                        val parts = buildList {
+                            add("Typical ${DiscountVerifier.formatPrice(analysis.historicalAvgCents)}")
+                            analysis.historicalLowCents?.let { add("Low ${DiscountVerifier.formatPrice(it)}") }
+                            if (analysis.listPriceCents != null &&
+                                analysis.listPriceCents > analysis.currentPriceCents &&
+                                analysis.listPriceCents != analysis.historicalAvgCents
+                            ) {
+                                add("Amz list ${DiscountVerifier.formatPrice(analysis.listPriceCents)}")
+                            }
+                        }
                         Text(
-                            text = "Hist. Avg ${DiscountVerifier.formatPrice(analysis.historicalAvgCents)}" +
-                                (analysis.historicalLowCents?.let { " • Low ${DiscountVerifier.formatPrice(it)}" } ?: ""),
+                            text = parts.joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (analysis.listPriceCents != null && analysis.listPriceCents > analysis.currentPriceCents) {
+                        Text(
+                            text = "Amz list ${DiscountVerifier.formatPrice(analysis.listPriceCents)} • checking price history",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
 
-                val realSavingsCents = analysis.savingsFromAverageCents
-                if (realSavingsCents != null) {
+                val diffCents = analysis.priceDiffFromAverageCents
+                val histAvgCents = analysis.historicalAvgCents
+                if (diffCents != null && histAvgCents != null) {
                     val savingsBg = when {
-                        realSavingsCents > 0 && analysis.status == VerificationStatus.ALL_TIME_LOW ->
+                        diffCents > 0 && analysis.status == VerificationStatus.ALL_TIME_LOW ->
                             AllTimeLowCyan.copy(alpha = 0.14f)
-                        realSavingsCents > 0 ->
+                        diffCents > 0 ->
                             VerifiedEmerald.copy(alpha = 0.14f)
                         analysis.status == VerificationStatus.INFLATED_LIST_PRICE ->
                             InflatedAmber.copy(alpha = 0.14f)
@@ -403,14 +427,25 @@ fun DealProductCard(
                             MaterialTheme.colorScheme.surfaceVariant
                     }
                     val savingsFg = when {
-                        realSavingsCents > 0 && analysis.status == VerificationStatus.ALL_TIME_LOW ->
+                        diffCents > 0 && analysis.status == VerificationStatus.ALL_TIME_LOW ->
                             AllTimeLowCyan
-                        realSavingsCents > 0 ->
+                        diffCents > 0 ->
                             VerifiedEmerald
                         analysis.status == VerificationStatus.INFLATED_LIST_PRICE ->
                             InflatedAmber
                         else ->
                             MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val avgText = DiscountVerifier.formatPrice(histAvgCents)
+                    val headlineText = when {
+                        diffCents > 0 -> "Save ${DiscountVerifier.formatPrice(diffCents)}"
+                        diffCents < 0 -> "${DiscountVerifier.formatPrice(-diffCents)} above avg"
+                        else -> "Typical price"
+                    }
+                    val sublineText = when {
+                        diffCents > 0 -> "vs. $avgText avg"
+                        diffCents < 0 -> "vs. $avgText avg"
+                        else -> "no savings vs. avg"
                     }
                     Surface(
                         color = savingsBg,
@@ -422,17 +457,13 @@ fun DealProductCard(
                             horizontalAlignment = Alignment.End,
                         ) {
                             Text(
-                                text = if (realSavingsCents > 0) {
-                                    "Save ${DiscountVerifier.formatPrice(realSavingsCents)}"
-                                } else {
-                                    "$0.00 saved"
-                                },
+                                text = headlineText,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = savingsFg,
                             )
                             Text(
-                                text = if (realSavingsCents > 0) "real savings" else "at/above avg",
+                                text = sublineText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = savingsFg.copy(alpha = 0.85f),
                             )

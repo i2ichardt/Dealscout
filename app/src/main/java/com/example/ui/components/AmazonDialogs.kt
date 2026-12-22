@@ -180,10 +180,7 @@ fun ItemTrendBottomSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     VerificationBadge(
                         status = tracked.analysis.status,
-                        discountPercent = maxOf(
-                            tracked.analysis.genuineDiscountPercent,
-                            tracked.analysis.claimedDiscountPercent,
-                        ),
+                        discountPercent = tracked.analysis.displayDiscountPercent,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -226,15 +223,17 @@ fun ItemTrendBottomSheet(
                     tracked.analysis.historicalLowCents?.let(DiscountVerifier::formatPrice) ?: "—",
                 )
                 MetricColumn(
-                    "Real Drop",
-                    "${tracked.analysis.genuineDiscountPercent}%",
+                    "Real % Off",
+                    if (tracked.analysis.hasPriceHistory) "${tracked.analysis.genuineDiscountPercent}%" else "—",
                 )
             }
 
-            val savingsCents = tracked.analysis.savingsFromAverageCents
-            if (savingsCents != null) {
+            val diffCents = tracked.analysis.priceDiffFromAverageCents
+            val histAvgCents = tracked.analysis.historicalAvgCents
+            if (diffCents != null && histAvgCents != null) {
+                val avgText = DiscountVerifier.formatPrice(histAvgCents)
                 Surface(
-                    color = if (savingsCents > 0) {
+                    color = if (diffCents > 0) {
                         VerifiedEmerald.copy(alpha = 0.14f)
                     } else {
                         MaterialTheme.colorScheme.surfaceVariant
@@ -252,19 +251,22 @@ fun ItemTrendBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Savings vs. Avg Price",
+                            text = "Real Savings vs. Typical ($avgText)",
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (savingsCents > 0) VerifiedEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (diffCents > 0) VerifiedEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = if (savingsCents > 0) {
-                                "${DiscountVerifier.formatPrice(savingsCents)} (${tracked.analysis.genuineDiscountPercent}% off)"
-                            } else {
-                                "$0.00 (at or above avg)"
+                            text = when {
+                                diffCents > 0 ->
+                                    "${DiscountVerifier.formatPrice(diffCents)} (${tracked.analysis.genuineDiscountPercent}% below avg)"
+                                diffCents < 0 ->
+                                    "${DiscountVerifier.formatPrice(-diffCents)} above avg"
+                                else ->
+                                    "At typical price"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (savingsCents > 0) VerifiedEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (diffCents > 0) VerifiedEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

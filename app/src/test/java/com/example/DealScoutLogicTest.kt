@@ -811,4 +811,35 @@ class DealScoutLogicTest {
         assertEquals(VerificationStatus.ALL_TIME_LOW, analysis.status)
         assertFalse(analysis.explanation.startsWith("AI verified"))
     }
+
+    @Test
+    fun `displayDiscountPercent shows real history percent and never falls back to fake Amazon list percent`() {
+        val aboveAvgFakeSale = DiscountVerifier.analyze(
+            currentPriceCents = 3400,
+            listPriceCents = 6000, // Amazon claims 43% off
+            snapshots = emptyList(),
+            minDiscountPercent = 25,
+            verifyAgainstHistory = true,
+            aiAvgCents = 3100, // Actually $3.00 ABOVE typical price
+            aiLowCents = 2800,
+            aiHighCents = 4200,
+        )
+        assertTrue(aboveAvgFakeSale.hasPriceHistory)
+        assertEquals(43, aboveAvgFakeSale.claimedDiscountPercent)
+        assertEquals(0, aboveAvgFakeSale.genuineDiscountPercent)
+        assertEquals(0, aboveAvgFakeSale.displayDiscountPercent)
+        assertEquals(-300, aboveAvgFakeSale.priceDiffFromAverageCents)
+        assertEquals(0, aboveAvgFakeSale.savingsFromAverageCents)
+
+        val noHistoryYet = DiscountVerifier.analyze(
+            currentPriceCents = 3000,
+            listPriceCents = 5000,
+            snapshots = emptyList(),
+            minDiscountPercent = 25,
+            verifyAgainstHistory = false,
+        )
+        assertFalse(noHistoryYet.hasPriceHistory)
+        assertEquals(40, noHistoryYet.displayDiscountPercent)
+        assertNull(noHistoryYet.priceDiffFromAverageCents)
+    }
 }

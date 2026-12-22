@@ -31,11 +31,17 @@ data class VerifiedDealAnalysis(
     val isVerifiedByAi: Boolean
         get() = aiSearchVerified == true
 
+    val hasPriceHistory: Boolean
+        get() = historicalAvgCents != null && historicalAvgCents > 0
+
     val displayDiscountPercent: Int
-        get() = if (genuineDiscountPercent > 0) genuineDiscountPercent else claimedDiscountPercent
+        get() = if (hasPriceHistory) genuineDiscountPercent else claimedDiscountPercent
+
+    val priceDiffFromAverageCents: Int?
+        get() = historicalAvgCents?.takeIf { it > 0 }?.let { it - currentPriceCents }
 
     val savingsFromAverageCents: Int?
-        get() = historicalAvgCents?.takeIf { it > 0 }?.let { (it - currentPriceCents).coerceAtLeast(0) }
+        get() = priceDiffFromAverageCents?.coerceAtLeast(0)
 }
 
 object DiscountVerifier {

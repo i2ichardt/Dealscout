@@ -124,7 +124,11 @@ fun AlertsLogScreen(
                 items(alerts, key = { it.id }) { event ->
                     val status = VerificationStatus.entries.firstOrNull { it.name == event.verificationStatus }
                         ?: VerificationStatus.GENUINE_DEAL
-                    val displayDiscount = maxOf(event.genuineDiscountPercent, event.claimedDiscountPercent)
+                    val displayDiscount = if (status == VerificationStatus.TRACKING_BASELINE) {
+                        event.claimedDiscountPercent
+                    } else {
+                        event.genuineDiscountPercent
+                    }
 
                     Card(
                         shape = MaterialTheme.shapes.medium,
@@ -151,7 +155,11 @@ fun AlertsLogScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                VerificationBadge(status = status, discountPercent = displayDiscount)
+                                VerificationBadge(
+                                    status = status,
+                                    discountPercent = displayDiscount,
+                                    showDiscount = true,
+                                )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),

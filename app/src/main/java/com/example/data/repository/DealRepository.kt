@@ -806,7 +806,7 @@ class DealRepository(
             return false
         }
 
-        val effectiveDiscount = maxOf(analysis.genuineDiscountPercent, analysis.claimedDiscountPercent)
+        val effectiveDiscount = analysis.displayDiscountPercent
         val histAvg = analysis.historicalAvgCents ?: item.listPriceCents ?: item.currentPriceCents
 
         dao.insertAlertEvent(
