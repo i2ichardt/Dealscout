@@ -47,7 +47,8 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `DealProductCard shows real dollar savings and keeps trend button`() {
+    fun `DealProductCard shows concise savings and opens trends on card tap`() {
+        var trendsOpened = false
         val analysis = DiscountVerifier.analyze(
             currentPriceCents = 3000,
             listPriceCents = 4999,
@@ -70,14 +71,15 @@ class ExampleRobolectricTest {
                     analysis = analysis,
                     isAlertActive = true,
                     onOpenAmazon = {},
-                    onViewTrends = {},
+                    onViewTrends = { trendsOpened = true },
                 )
             }
         }
 
         composeRule.onNodeWithTag("deal_real_savings_B00U26V4VQ", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Save $15.00", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("trend_button_B00U26V4VQ", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Save $15 vs avg", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("deal_card_B00U26V4VQ").performClick()
+        assertEquals(true, trendsOpened)
     }
 
     @Test
@@ -169,7 +171,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `Scan Amazon button greys out with live step progress and restores when finished`() {
+    fun `Scan button disables while scanning and shows live progress in status banner`() {
         var state by mutableStateOf(DashboardActionState(isScanning = false, scanProgressText = null))
 
         composeRule.setContent {
@@ -197,20 +199,22 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("scan_amazon_button")
             .assertIsDisplayed()
             .assertIsEnabled()
-            .assertTextEquals("Scan Amazon")
+            .assertTextEquals("Scan")
 
         state = DashboardActionState(isScanning = true, scanProgressText = "Boardgames: Loading page 1/2…")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scan_amazon_button")
             .assertIsDisplayed()
             .assertIsNotEnabled()
-            .assertTextEquals("Boardgames: Loading page 1/2…")
+            .assertTextEquals("Scanning…")
+        composeRule.onNodeWithTag("ai_queue_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Boardgames: Loading page 1/2…", useUnmergedTree = true).assertIsDisplayed()
 
         state = DashboardActionState(isScanning = false, scanProgressText = null)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scan_amazon_button")
             .assertIsDisplayed()
             .assertIsEnabled()
-            .assertTextEquals("Scan Amazon")
+            .assertTextEquals("Scan")
     }
 }

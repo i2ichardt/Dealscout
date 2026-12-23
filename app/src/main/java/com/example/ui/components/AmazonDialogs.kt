@@ -23,6 +23,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -60,6 +62,7 @@ import com.example.data.local.TrackedItemEntity
 import com.example.data.repository.TrackedItemWithHistory
 import com.example.domain.DiscountVerifier
 import com.example.ui.theme.ErrorCrimson
+import com.example.ui.theme.InflatedAmber
 import com.example.ui.theme.VerifiedEmerald
 
 @Composable
@@ -188,11 +191,43 @@ fun ItemTrendBottomSheet(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(
-                        text = "ASIN: ${tracked.item.asin} • ${tracked.analysis.historySourceLabel} • ${tracked.snapshots.size} pt(s)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "ASIN: ${tracked.item.asin} • ${tracked.analysis.historySourceLabel} • ${tracked.snapshots.size} pt(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (tracked.item.rating != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Star,
+                                    contentDescription = "Rating",
+                                    tint = InflatedAmber,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "${tracked.item.rating}" + (tracked.item.reviewCount?.let { " ($it)" } ?: ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    val listPrice = tracked.analysis.listPriceCents
+                    if (listPrice != null && listPrice > 0) {
+                        Text(
+                            text = "Amazon List Price: ${DiscountVerifier.formatPrice(listPrice)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 IconButton(onClick = onDelete) {
                     Icon(

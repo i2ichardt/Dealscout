@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,27 +25,23 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CenterFocusWeak
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -49,35 +52,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.TrackedItemEntity
 import com.example.data.local.UserSettings
 import com.example.data.local.WatchedQueryEntity
 import com.example.data.repository.AiQueueState
 import com.example.data.repository.TrackedItemWithHistory
+import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
 import com.example.ui.DashboardActionState
 import com.example.ui.components.DealProductCard
+import com.example.ui.theme.DealScoutTheme
+import com.example.ui.theme.EmeraldBorderSubtle
+import com.example.ui.theme.SpaceGroteskFontFamily
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private enum class DashboardFilter(val label: String, val tag: String) {
     ALL("All", "dashboard_tab_all"),
-    ALL_TIME_LOWS("All-Time Lows", "dashboard_tab_all_time_lows"),
-    VERIFIED_DEALS("Verified Deals", "dashboard_tab_verified"),
-    WARNINGS("Inflated MSRP", "dashboard_tab_inflated"),
+    ALL_TIME_LOWS("Lows", "dashboard_tab_all_time_lows"),
+    VERIFIED_DEALS("Verified", "dashboard_tab_verified"),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     trackedItems: List<TrackedItemWithHistory>,
@@ -99,25 +107,27 @@ fun DashboardScreen(
 ) {
     var activeFilter by remember { mutableStateOf(DashboardFilter.ALL) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
-    val timeFmt = remember { SimpleDateFormat("MMM d, h:mm a", Locale.US) }
+    val dateFmt = remember { SimpleDateFormat("MMM d", Locale.US) }
 
-    val allTimeLowCount = remember(trackedItems) {
-        trackedItems.count { it.analysis.status == VerificationStatus.ALL_TIME_LOW }
+    val availableCategoryLabels = remember(trackedItems, watchedQueries) {
+        (watchedQueries.filter { it.isActive }.map { it.label } +
+            trackedItems.map { it.item.categoryQuery.ifBlank { "Custom Tracked" } })
+            .distinct()
     }
-    val verifiedDealsCount = remember(trackedItems) {
-        trackedItems.count {
-            it.analysis.status == VerificationStatus.GENUINE_DEAL ||
-                it.analysis.status == VerificationStatus.ALL_TIME_LOW
+
+    val headerTitle = remember(selectedCategory, watchedQueries, availableCategoryLabels) {
+        selectedCategory
+            ?: watchedQueries.firstOrNull { it.isActive }?.label
+            ?: availableCategoryLabels.firstOrNull()
+            ?: "Boardgames"
+    }
+
+    val lastScanLabel = remember(settings.lastBackgroundScanMs) {
+        if (settings.lastBackgroundScanMs > 0L) {
+            "Last scan: ${dateFmt.format(Date(settings.lastBackgroundScanMs))}"
+        } else {
+            "Not scanned yet"
         }
-    }
-    val inflatedCount = remember(trackedItems) {
-        trackedItems.count { it.analysis.status == VerificationStatus.INFLATED_LIST_PRICE }
-    }
-    val aiVerifiedCount = remember(trackedItems) {
-        trackedItems.count { it.analysis.isVerifiedByAi }
-    }
-    val activeAlertCount = remember(trackedItems) {
-        trackedItems.count { it.item.isAlertActive }
     }
 
     val filteredItems = remember(trackedItems, activeFilter, selectedCategory, onlyAiVerified) {
@@ -125,8 +135,10 @@ fun DashboardScreen(
             val matchesStatus = when (activeFilter) {
                 DashboardFilter.ALL -> true
                 DashboardFilter.ALL_TIME_LOWS -> entry.analysis.status == VerificationStatus.ALL_TIME_LOW
-                DashboardFilter.VERIFIED_DEALS -> entry.analysis.meetsThreshold
-                DashboardFilter.WARNINGS -> entry.analysis.status == VerificationStatus.INFLATED_LIST_PRICE
+                DashboardFilter.VERIFIED_DEALS ->
+                    entry.analysis.isVerifiedByAi ||
+                        entry.analysis.status == VerificationStatus.GENUINE_DEAL ||
+                        entry.analysis.status == VerificationStatus.ALL_TIME_LOW
             }
             val matchesCat = selectedCategory == null ||
                 entry.item.categoryQuery.equals(selectedCategory, ignoreCase = true)
@@ -139,7 +151,17 @@ fun DashboardScreen(
         )
     }
 
-    // Group separated by categories configured in Settings, ordered by biggest % off first
+    val statusBannerText = when {
+        dashboardState.isScanning ->
+            dashboardState.scanProgressText?.takeIf { it.isNotBlank() } ?: stringResource(R.string.scanning_amazon)
+        aiQueueState.totalPending > 0 ->
+            "Verifying ${aiQueueState.totalPending} item${if (aiQueueState.totalPending == 1) "" else "s"}…"
+        else -> null
+    }
+
+    val showCategoryHeaders = selectedCategory == null &&
+        filteredItems.map { it.item.categoryQuery.ifBlank { "Custom Tracked" } }.distinct().size > 1
+
     val groupedByCategory = remember(filteredItems, watchedQueries) {
         val grouped = filteredItems.groupBy { it.item.categoryQuery.ifBlank { "Custom Tracked" } }
         val settingsOrder = watchedQueries.filter { it.isActive }.map { it.label }
@@ -151,19 +173,7 @@ fun DashboardScreen(
                 if (idx >= 0) idx else Int.MAX_VALUE
             },
         )
-        orderedKeys.map { key ->
-            key to grouped[key].orEmpty().sortedWith(
-                compareByDescending<TrackedItemWithHistory> { it.analysis.displayDiscountPercent }
-                    .thenByDescending { it.analysis.claimedDiscountPercent }
-                    .thenByDescending { it.item.lastCheckedAtMs },
-            )
-        }
-    }
-
-    val availableCategoryLabels = remember(trackedItems, watchedQueries) {
-        (watchedQueries.filter { it.isActive }.map { it.label } +
-            trackedItems.map { it.item.categoryQuery.ifBlank { "Custom Tracked" } })
-            .distinct()
+        orderedKeys.map { key -> key to grouped[key].orEmpty() }
     }
 
     Box(
@@ -175,127 +185,65 @@ fun DashboardScreen(
                 .fillMaxSize()
                 .widthIn(max = 760.dp)
                 .testTag("dashboard_list"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
-                HeroBannerCard(
-                    activeAlertCount = activeAlertCount,
-                    verifiedDealsCount = verifiedDealsCount,
-                    minDiscountPercent = settings.minDiscountPercent,
-                    activeCategoriesLabel = watchedQueries
-                        .filter { it.isActive }
-                        .joinToString(", ") { it.label }
-                        .ifBlank { "No categories selected" },
-                    lastScanMs = settings.lastBackgroundScanMs,
-                    onlyAiVerified = onlyAiVerified,
+            item(key = "compact_header") {
+                DashboardCompactHeader(
+                    categoryTitle = headerTitle,
+                    lastScanText = lastScanLabel,
                     isScanning = dashboardState.isScanning,
-                    scanProgressText = dashboardState.scanProgressText,
-                    timeFormat = timeFmt,
                     onScanNow = onScanNow,
                 )
             }
 
+            if (statusBannerText != null) {
+                item(key = "status_banner") {
+                    VerificationStatusBanner(
+                        text = statusBannerText,
+                        isActive = true,
+                    )
+                }
+            }
+
             if (!hasNotificationPermission) {
-                item {
+                item(key = "notification_banner") {
                     NotificationPermissionBanner(onAllow = onRequestNotificationPermission)
                 }
             }
 
-            if (aiQueueState.totalPending > 0) {
-                item {
-                    AiVerificationQueueBanner(
-                        remainingCount = aiQueueState.totalPending,
-                        activeAsin = aiQueueState.activeAsin,
-                    )
-                }
-            }
-
-            item {
+            item(key = "deals_filter_row") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Verified Deals & Alerts",
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                        Text(
-                            text = "${trackedItems.size} tracked",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    FilterChip(
-                        selected = onlyAiVerified,
-                        onClick = { onToggleOnlyAiVerified(!onlyAiVerified) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (onlyAiVerified) Icons.Filled.Check else Icons.Filled.VerifiedUser,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        label = {
-                            Text("AI Verified Only ($aiVerifiedCount)")
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("filter_verified_any_source_toggle"),
-                    )
-
-                    val selectedTabIdx = DashboardFilter.entries.indexOf(activeFilter).coerceAtLeast(0)
-                    SecondaryScrollableTabRow(
-                        selectedTabIndex = selectedTabIdx,
-                        edgePadding = 0.dp,
-                        containerColor = Color.Transparent,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        DashboardFilter.entries.forEach { filter ->
-                            val tabCount = when (filter) {
-                                DashboardFilter.ALL -> trackedItems.size
-                                DashboardFilter.ALL_TIME_LOWS -> allTimeLowCount
-                                DashboardFilter.VERIFIED_DEALS -> trackedItems.count { it.analysis.meetsThreshold }
-                                DashboardFilter.WARNINGS -> inflatedCount
+                    DealsFilterRow(
+                        activeFilter = activeFilter,
+                        onFilterSelected = { filter ->
+                            activeFilter = filter
+                            // Clear legacy AI-only toggle when switching to All so nothing stays unexpectedly hidden
+                            if (filter == DashboardFilter.ALL && onlyAiVerified) {
+                                onToggleOnlyAiVerified(false)
                             }
-                            Tab(
-                                selected = activeFilter == filter,
-                                onClick = { activeFilter = filter },
-                                text = {
-                                    Text(
-                                        text = "${filter.label} ($tabCount)",
-                                        maxLines = 1,
-                                    )
-                                },
-                                modifier = Modifier.testTag(filter.tag),
-                            )
-                        }
-                    }
+                        },
+                    )
 
                     if (availableCategoryLabels.size > 1) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                        ) {
                             item {
-                                FilterChip(
+                                CompactFilterPill(
+                                    label = "All Categories",
                                     selected = selectedCategory == null,
                                     onClick = { selectedCategory = null },
-                                    label = { Text("All Categories") },
                                 )
                             }
                             items(availableCategoryLabels) { cat ->
-                                FilterChip(
+                                CompactFilterPill(
+                                    label = cat,
                                     selected = selectedCategory.equals(cat, ignoreCase = true),
                                     onClick = {
                                         selectedCategory = if (selectedCategory.equals(cat, ignoreCase = true)) null else cat
                                     },
-                                    label = { Text(cat) },
                                 )
                             }
                         }
@@ -303,8 +251,8 @@ fun DashboardScreen(
                 }
             }
 
-            if (groupedByCategory.isEmpty()) {
-                item {
+            if (filteredItems.isEmpty()) {
+                item(key = "empty_state") {
                     EmptyDashboardCard(
                         hasAnyItems = trackedItems.isNotEmpty(),
                         isScanning = dashboardState.isScanning,
@@ -317,10 +265,10 @@ fun DashboardScreen(
                         },
                     )
                 }
-            } else {
+            } else if (showCategoryHeaders) {
                 groupedByCategory.forEach { (categoryName, categoryItems) ->
                     item(key = "header_$categoryName") {
-                        CategorySectionHeader(
+                        MinimalCategoryLabel(
                             categoryName = categoryName,
                             itemCount = categoryItems.size,
                         )
@@ -348,272 +296,329 @@ fun DashboardScreen(
                         )
                     }
                 }
-            }
-
-            item { Spacer(modifier = Modifier.height(72.dp)) }
-        }
-    }
-}
-
-@Composable
-private fun CategorySectionHeader(
-    categoryName: String,
-    itemCount: Int,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-        shape = MaterialTheme.shapes.small,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("category_header_$categoryName"),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Category,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = categoryName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-            Text(
-                text = "$itemCount item(s)",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HeroBannerCard(
-    activeAlertCount: Int,
-    verifiedDealsCount: Int,
-    minDiscountPercent: Int,
-    activeCategoriesLabel: String,
-    lastScanMs: Long,
-    onlyAiVerified: Boolean,
-    isScanning: Boolean,
-    scanProgressText: String?,
-    timeFormat: SimpleDateFormat,
-    onScanNow: () -> Unit,
-) {
-    Card(
-        shape = MaterialTheme.shapes.large,
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Image(
-                painter = painterResource(id = R.drawable.img_hero_boardgames),
-                contentDescription = "Amazon board games deal radar banner",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(232.dp),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(232.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xCC092622),
-                                Color(0xEB081D1A),
-                            )
-                        )
+            } else {
+                items(filteredItems, key = { it.item.asin }) { tracked ->
+                    DealProductCard(
+                        asin = tracked.item.asin,
+                        title = tracked.item.title,
+                        imageUrl = tracked.item.imageUrl,
+                        rating = tracked.item.rating,
+                        reviewCount = tracked.item.reviewCount,
+                        analysis = tracked.analysis,
+                        isAlertActive = tracked.item.isAlertActive,
+                        isSavedToMonitor = tracked.item.isSpecificWatchlist,
+                        aiVerificationInProgress = aiQueueState.activeAsin == tracked.item.asin,
+                        aiVerificationQueued = aiQueueState.queuedAsins.contains(tracked.item.asin),
+                        onOpenAmazon = { onOpenProductInAmazon(tracked.item.asin) },
+                        onViewTrends = { onOpenItemSheet(tracked.item.asin) },
+                        onToggleTrackOrAlert = {
+                            onToggleItemAlert(tracked.item.asin, !tracked.item.isAlertActive)
+                        },
+                        onToggleSaveToMonitor = {
+                            onToggleSaveToMonitor(tracked.item.asin, !tracked.item.isSpecificWatchlist)
+                        },
                     )
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.hero_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White,
-                )
-                Text(
-                    text = if (lastScanMs > 0L) {
-                        "Categories: $activeCategoriesLabel • Last scan ${timeFormat.format(Date(lastScanMs))}"
-                    } else if (onlyAiVerified) {
-                        "Categories: $activeCategoriesLabel • Auto-verifies deals via Google AI Search"
-                    } else {
-                        "Categories: $activeCategoriesLabel • Shows all ${minDiscountPercent}%+ Amazon deals (unverified)"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.88f),
-                    maxLines = 2,
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    HeroStatPill("Alerts", activeAlertCount.toString(), Modifier.weight(1f))
-                    HeroStatPill("Verified", verifiedDealsCount.toString(), Modifier.weight(1f))
-                    HeroStatPill("Threshold", "$minDiscountPercent%+", Modifier.weight(1f))
-                }
-
-                Button(
-                    onClick = onScanNow,
-                    enabled = !isScanning,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF10B981),
-                        contentColor = Color(0xFF04261D),
-                        disabledContainerColor = Color(0xFF475569),
-                        disabledContentColor = Color.White.copy(alpha = 0.92f),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("scan_amazon_button"),
-                ) {
-                    if (isScanning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White.copy(alpha = 0.92f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = scanProgressText?.takeIf { it.isNotBlank() }
-                                ?: stringResource(R.string.scanning_amazon),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    } else {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.scan_now), fontWeight = FontWeight.Bold)
-                    }
                 }
             }
+
+            item { Spacer(modifier = Modifier.height(24.dp)) }
         }
     }
 }
 
+/**
+ * Compact dashboard header showing the active category name, subtle last scan date,
+ * and a primary teal-green Scan button with a scanner viewfinder icon.
+ */
 @Composable
-private fun HeroStatPill(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(
-        color = Color.White.copy(alpha = 0.12f),
-        shape = MaterialTheme.shapes.small,
-        modifier = modifier,
+fun DashboardCompactHeader(
+    categoryTitle: String,
+    lastScanText: String,
+    isScanning: Boolean,
+    onScanNow: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = categoryTitle,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 26.sp,
+                    lineHeight = 30.sp,
+                    letterSpacing = (-0.4).sp,
+                ),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = lastScanText,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Button(
+            onClick = onScanNow,
+            enabled = !isScanning,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                disabledContentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+            modifier = Modifier
+                .height(48.dp)
+                .widthIn(min = 108.dp)
+                .testTag("scan_amazon_button"),
+        ) {
+            if (isScanning) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Scanning…",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.CenterFocusWeak,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.scan_button_label),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Thin, non-intrusive pale-green status strip for background verification or scan progress.
+ */
+@Composable
+fun VerificationStatusBanner(
+    text: String,
+    isActive: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "verify_sync_spin")
+    val angle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "sync_rotation",
+    )
+
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(1.dp, EmeraldBorderSubtle),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("ai_queue_banner"),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Sync,
+                contentDescription = "Syncing",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .size(20.dp)
+                    .align(Alignment.CenterStart)
+                    .rotate(if (isActive) angle else 0f),
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
+                ),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp)
+                    .align(Alignment.Center),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DealsFilterRow(
+    activeFilter: DashboardFilter,
+    onFilterSelected: (DashboardFilter) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Deals",
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontFamily = SpaceGroteskFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+            ),
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DashboardFilter.entries.forEach { filter ->
+                CompactFilterPill(
+                    label = filter.label,
+                    selected = activeFilter == filter,
+                    onClick = { onFilterSelected(filter) },
+                    modifier = Modifier.testTag(filter.tag),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bgColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
+    val fgColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    val border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = bgColor,
+            shape = CircleShape,
+            border = border,
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.78f),
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 14.sp,
+                ),
+                color = fgColor,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun MinimalCategoryLabel(
+    categoryName: String,
+    itemCount: Int,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .testTag("category_header_$categoryName"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = categoryName,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "$itemCount",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
 @Composable
 private fun NotificationPermissionBanner(onAllow: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-        shape = MaterialTheme.shapes.medium,
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
                 imageVector = Icons.Filled.NotificationsActive,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(20.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.enable_notifications_title),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
                 Text(
                     text = stringResource(R.string.enable_notifications_body),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                    maxLines = 2,
                 )
             }
             Button(
                 onClick = onAllow,
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.testTag("grant_notifications_button"),
             ) {
                 Text(stringResource(R.string.enable_notifications_action))
-            }
-        }
-    }
-}
-
-@Composable
-private fun AiVerificationQueueBanner(
-    remainingCount: Int,
-    activeAsin: String?,
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("ai_queue_banner"),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.2.dp,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (activeAsin != null) {
-                        "Auto-verifying $activeAsin via Google AI Search"
-                    } else {
-                        "Queued $remainingCount item(s) for Google AI verification"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                    text = "$remainingCount item(s) remaining in background queue",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-                )
             }
         }
     }
@@ -629,7 +634,9 @@ private fun EmptyDashboardCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(18.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(
             modifier = Modifier
@@ -644,47 +651,122 @@ private fun EmptyDashboardCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(150.dp)
-                    .clip(MaterialTheme.shapes.medium),
+                    .height(140.dp)
+                    .clip(RoundedCornerShape(14.dp)),
             )
             Text(
-                text = if (hasAnyItems) "No items match active filters" else "Scan Amazon for Verified Sales",
+                text = if (hasAnyItems) "No deals match this filter" else "No deals scanned yet",
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
             )
             Text(
                 text = if (hasAnyItems) {
-                    "Reset your dashboard filters or wait for AI Search verification."
+                    "Try switching back to All to see your tracked items."
                 } else {
-                    "Tap Scan Amazon to search your Settings categories for deals at your target % off, and use AI Verified Only to auto-verify each deal via Google AI Search."
+                    "Tap Scan above to check your categories for genuine Amazon discounts."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (hasAnyItems) {
                     Button(
                         onClick = onClearFilters,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("clear_dashboard_filters_button"),
                     ) {
-                        Text("Show All Items")
+                        Text("Show All")
                     }
                 } else {
                     Button(
                         onClick = onScanNow,
                         enabled = !isScanning,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("empty_scan_amazon_button"),
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Scan Amazon")
+                        Text("Scan")
                     }
                 }
-                OutlinedButton(onClick = onOpenSettings) {
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    shape = RoundedCornerShape(12.dp),
+                ) {
                     Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Categories")
                 }
             }
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFFF8FAFB, widthDp = 412, heightDp = 915)
+@Composable
+private fun DashboardScreenPreview() {
+    val sampleItem = TrackedItemWithHistory(
+        item = TrackedItemEntity(
+            asin = "B0SAMPLE01",
+            title = "Who's The Bad Guy",
+            imageUrl = null,
+            categoryQuery = "Boardgames",
+            currentPriceCents = 300,
+            listPriceCents = 1105,
+            aiAvgPriceCents = 1105,
+            aiLowPriceCents = 250,
+            aiHighPriceCents = 1499,
+            aiSummary = "Typically $11.05; current price is 73% below average.",
+            aiLastFetchedAtMs = System.currentTimeMillis(),
+            targetPriceCents = null,
+            customMinDiscountPercent = null,
+            rating = 4.6f,
+            reviewCount = 412,
+            dealBadge = "Limited time deal",
+            isAlertActive = false,
+            isSpecificWatchlist = false,
+            lastCheckedAtMs = System.currentTimeMillis(),
+            createdAtMs = System.currentTimeMillis(),
+        ),
+        snapshots = emptyList(),
+        analysis = DiscountVerifier.analyze(
+            currentPriceCents = 300,
+            listPriceCents = 1105,
+            snapshots = emptyList(),
+            minDiscountPercent = 20,
+            verifyAgainstHistory = true,
+            aiAvgCents = 1105,
+            aiLowCents = 250,
+            aiHighCents = 1499,
+        ),
+    )
+
+    DealScoutTheme {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            DashboardScreen(
+                trackedItems = listOf(sampleItem),
+                watchedQueries = listOf(
+                    WatchedQueryEntity(
+                        query = "board games deals",
+                        label = "Boardgames",
+                        isActive = true,
+                    ),
+                ),
+                settings = UserSettings(lastBackgroundScanMs = System.currentTimeMillis()),
+                dashboardState = DashboardActionState(),
+                aiQueueState = AiQueueState(queuedAsins = (1..34).map { "B0QUEUE$it" }.toSet()),
+                onlyAiVerified = false,
+                hasNotificationPermission = true,
+                onRequestNotificationPermission = {},
+                onToggleOnlyAiVerified = {},
+                onScanNow = {},
+                onOpenSettings = {},
+                onOpenProductInAmazon = {},
+                onOpenItemSheet = {},
+                onToggleItemAlert = { _, _ -> },
+                onToggleSaveToMonitor = { _, _ -> },
+            )
         }
     }
 }

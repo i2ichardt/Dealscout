@@ -17,23 +17,27 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -45,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -159,15 +164,15 @@ fun DealScoutApp() {
             NavDestinationItem(
                 route = DashboardRoute,
                 labelRes = R.string.nav_dashboard,
-                selectedIcon = Icons.Filled.Dashboard,
-                unselectedIcon = Icons.Outlined.Dashboard,
+                selectedIcon = Icons.Filled.Home,
+                unselectedIcon = Icons.Outlined.Home,
                 tag = "nav_dashboard",
             ),
             NavDestinationItem(
                 route = MonitoredRoute,
                 labelRes = R.string.nav_monitor,
-                selectedIcon = Icons.Filled.Bookmark,
-                unselectedIcon = Icons.Outlined.BookmarkBorder,
+                selectedIcon = Icons.Filled.Assessment,
+                unselectedIcon = Icons.Outlined.Assessment,
                 tag = "nav_monitor",
             ),
             NavDestinationItem(
@@ -210,25 +215,43 @@ fun DealScoutApp() {
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useNavRail) {
-                    NavigationBar {
-                        destinations.forEach { dest ->
-                            val selected = currentDestination?.hasRoute(dest.route::class) == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTo(dest.route) },
-                                icon = {
-                                    NavIconWithBadge(
-                                        icon = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        label = stringResource(dest.labelRes),
-                                        badgeCount = if (dest.route == AlertsRoute) unreadAlertCount else 0,
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag(dest.tag),
+                    Column {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp,
+                        ) {
+                            val itemColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                indicatorColor = Color.Transparent,
                             )
+                            destinations.forEach { dest ->
+                                val selected = currentDestination?.hasRoute(dest.route::class) == true
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTo(dest.route) },
+                                    colors = itemColors,
+                                    icon = {
+                                        NavIconWithBadge(
+                                            icon = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            label = stringResource(dest.labelRes),
+                                            badgeCount = if (dest.route == AlertsRoute) unreadAlertCount else 0,
+                                        )
+                                    },
+                                    label = { Text(stringResource(dest.labelRes)) },
+                                    modifier = Modifier.testTag(dest.tag),
+                                )
+                            }
                         }
                     }
                 }
@@ -240,12 +263,23 @@ fun DealScoutApp() {
                     .padding(innerPadding),
             ) {
                 if (useNavRail) {
-                    NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxHeight(),
+                    ) {
+                        val railColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        )
                         destinations.forEach { dest ->
                             val selected = currentDestination?.hasRoute(dest.route::class) == true
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateTo(dest.route) },
+                                colors = railColors,
                                 icon = {
                                     NavIconWithBadge(
                                         icon = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -404,7 +438,16 @@ private fun NavIconWithBadge(
     badgeCount: Int,
 ) {
     if (badgeCount > 0) {
-        BadgedBox(badge = { Badge { Text(badgeCount.toString()) } }) {
+        BadgedBox(
+            badge = {
+                Badge(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Text(badgeCount.toString())
+                }
+            },
+        ) {
             Icon(imageVector = icon, contentDescription = label)
         }
     } else {

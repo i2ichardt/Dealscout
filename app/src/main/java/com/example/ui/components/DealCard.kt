@@ -1,10 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,26 +15,29 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.ShowChart
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.LocalOffer
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -54,8 +61,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.remote.AmazonDirectService
@@ -63,9 +72,13 @@ import com.example.domain.DiscountVerifier
 import com.example.domain.VerificationStatus
 import com.example.domain.VerifiedDealAnalysis
 import com.example.ui.theme.AllTimeLowCyan
+import com.example.ui.theme.DealScoutTheme
+import com.example.ui.theme.DiscountBlue
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.InflatedAmber
+import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.VerifiedEmerald
+import java.util.Locale
 
 @Composable
 fun VerificationBadge(
@@ -214,6 +227,25 @@ fun SourceVerificationIconPill(
     }
 }
 
+/**
+ * Formats a cent value concisely: omits `.00` for whole dollar amounts (e.g., `$15`),
+ * otherwise keeps two decimal places (e.g., `$8.05`).
+ */
+internal fun formatCompactDollars(cents: Int): String {
+    val absCents = kotlin.math.abs(cents)
+    val prefix = if (cents < 0) "-" else ""
+    return if (absCents % 100 == 0) {
+        "$prefix$${absCents / 100}"
+    } else {
+        "$prefix$" + String.format(Locale.US, "%.2f", absCents / 100.0)
+    }
+}
+
+/**
+ * Streamlined, scannable deal card featuring strong price hierarchy, a single
+ * concise verification status line, one short savings line, and compact actions.
+ * Tapping anywhere on the card opens the detail bottom sheet for full metrics.
+ */
 @Composable
 fun DealProductCard(
     asin: String,
@@ -233,14 +265,42 @@ fun DealProductCard(
     isTracked: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val hasHistory = analysis.hasPriceHistory
+    val displayDiscountPct = analysis.displayDiscountPercent
+    val isRealDrop = hasHistory && displayDiscountPct > 0 &&
+        analysis.status != VerificationStatus.INFLATED_LIST_PRICE
+
+    val priceColor = when {
+        analysis.status == VerificationStatus.ALL_TIME_LOW -> MaterialTheme.colorScheme.primary
+        isRealDrop -> MaterialTheme.colorScheme.primary
+        analysis.status == VerificationStatus.INFLATED_LIST_PRICE -> InflatedAmber
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
+    val struckPriceCents = if (hasHistory) {
+        analysis.historicalAvgCents
+    } else {
+        analysis.listPriceCents
+    }
+
+    val cardShape = RoundedCornerShape(18.dp)
+
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = 6.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = 0.06f),
+                spotColor = Color.Black.copy(alpha = 0.08f),
+            )
             .testTag("deal_card_$asin")
-            .clickable(onClick = onOpenAmazon),
-        shape = MaterialTheme.shapes.medium,
+            .clip(cardShape)
+            .clickable(onClick = onViewTrends),
+        shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -252,304 +312,328 @@ fun DealProductCard(
                     asin = asin,
                     imageUrl = imageUrl,
                     contentDescription = title,
-                    size = 76.dp,
+                    size = 104.dp,
                 )
 
                 Column(modifier = Modifier.weight(1f)) {
-                    VerificationBadge(
-                        status = analysis.status,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            lineHeight = 22.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Primary visual: large current price + discount percentage pill
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = asin,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (rating != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.Star,
-                                    contentDescription = "Rating",
-                                    tint = InflatedAmber,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text(
-                                    text = "$rating" + (reviewCount?.let { " ($it)" } ?: ""),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                val hasHistory = analysis.hasPriceHistory
-                val displayDiscountPct = analysis.displayDiscountPercent
-                if (hasHistory || displayDiscountPct > 0) {
-                    val accentColor = when {
-                        hasHistory && (analysis.status == VerificationStatus.ALL_TIME_LOW) -> AllTimeLowCyan
-                        hasHistory && (analysis.aiSearchVerified == true || analysis.meetsThreshold) && displayDiscountPct > 0 -> VerifiedEmerald
-                        hasHistory && analysis.status == VerificationStatus.INFLATED_LIST_PRICE -> InflatedAmber
-                        hasHistory && displayDiscountPct > 0 -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        modifier = Modifier
-                            .padding(start = 4.dp)
-                            .testTag("discount_percent_big_$asin"),
-                    ) {
-                        Text(
-                            text = if (displayDiscountPct > 0) "-${displayDiscountPct}%" else "0%",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = accentColor,
-                        )
-                        Text(
-                            text = if (hasHistory) "REAL OFF" else "AMZ LIST",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (hasHistory) accentColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Verification badge from Google Search AI Mode
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SourceVerificationIconPill(
-                    sourceName = "AI Verified",
-                    verified = analysis.aiSearchVerified,
-                    verifiedIcon = Icons.Filled.AutoAwesome,
-                    isLoading = aiVerificationInProgress,
-                    isQueued = aiVerificationQueued,
-                    modifier = Modifier.testTag(
-                        when {
-                            aiVerificationInProgress -> "ai_loading_badge_$asin"
-                            aiVerificationQueued && analysis.aiSearchVerified == null -> "ai_queued_badge_$asin"
-                            else -> "ai_verified_badge_$asin"
-                        },
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
                             text = DiscountVerifier.formatPrice(analysis.currentPriceCents),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (analysis.meetsThreshold) VerifiedEmerald else MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 28.sp,
+                                lineHeight = 32.sp,
+                                letterSpacing = (-0.5).sp,
+                            ),
+                            color = priceColor,
                         )
-                        val struckPrice = if (analysis.hasPriceHistory) {
-                            analysis.historicalAvgCents
-                        } else {
-                            analysis.listPriceCents
-                        }
-                        if (struckPrice != null && struckPrice > analysis.currentPriceCents) {
-                            Text(
-                                text = DiscountVerifier.formatPrice(struckPrice),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    textDecoration = TextDecoration.LineThrough,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (analysis.historicalAvgCents != null) {
-                        val parts = buildList {
-                            add("Typical ${DiscountVerifier.formatPrice(analysis.historicalAvgCents)}")
-                            analysis.historicalLowCents?.let { add("Low ${DiscountVerifier.formatPrice(it)}") }
-                            if (analysis.listPriceCents != null &&
-                                analysis.listPriceCents > analysis.currentPriceCents &&
-                                analysis.listPriceCents != analysis.historicalAvgCents
+
+                        if (displayDiscountPct > 0) {
+                            val badgeColor = when {
+                                isRealDrop -> DiscountBlue
+                                analysis.status == VerificationStatus.INFLATED_LIST_PRICE -> InflatedAmber
+                                else -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.78f)
+                            }
+                            Surface(
+                                color = badgeColor,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.testTag("discount_percent_big_$asin"),
                             ) {
-                                add("Amz list ${DiscountVerifier.formatPrice(analysis.listPriceCents)}")
+                                Text(
+                                    text = "-${displayDiscountPct}%",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                    ),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
                             }
                         }
-                        Text(
-                            text = parts.joinToString(" • "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else if (analysis.listPriceCents != null && analysis.listPriceCents > analysis.currentPriceCents) {
-                        Text(
-                            text = "Amz list ${DiscountVerifier.formatPrice(analysis.listPriceCents)} • checking price history",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
-                }
 
-                val diffCents = analysis.priceDiffFromAverageCents
-                val histAvgCents = analysis.historicalAvgCents
-                if (diffCents != null && histAvgCents != null) {
-                    val savingsBg = when {
-                        diffCents > 0 && analysis.status == VerificationStatus.ALL_TIME_LOW ->
-                            AllTimeLowCyan.copy(alpha = 0.14f)
-                        diffCents > 0 ->
-                            VerifiedEmerald.copy(alpha = 0.14f)
-                        analysis.status == VerificationStatus.INFLATED_LIST_PRICE ->
-                            InflatedAmber.copy(alpha = 0.14f)
+                    if (struckPriceCents != null && struckPriceCents > analysis.currentPriceCents) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = DiscountVerifier.formatPrice(struckPriceCents),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                textDecoration = TextDecoration.LineThrough,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Single compact verification status indicator
+                    CompactVerificationStatusLine(
+                        analysis = analysis,
+                        isLoading = aiVerificationInProgress,
+                        isQueued = aiVerificationQueued,
+                        modifier = Modifier.testTag(
+                            when {
+                                aiVerificationInProgress -> "ai_loading_badge_$asin"
+                                aiVerificationQueued && analysis.aiSearchVerified == null -> "ai_queued_badge_$asin"
+                                else -> "ai_verified_badge_$asin"
+                            },
+                        ),
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Single short savings line
+                    val diffCents = analysis.priceDiffFromAverageCents
+                    val histAvgCents = analysis.historicalAvgCents
+                    val (savingsText, savingsTint) = when {
+                        diffCents != null && histAvgCents != null && diffCents > 0 ->
+                            "Save ${formatCompactDollars(diffCents)} vs avg" to MaterialTheme.colorScheme.primary
+                        diffCents != null && histAvgCents != null && diffCents < 0 ->
+                            "${formatCompactDollars(-diffCents)} above avg" to InflatedAmber
+                        diffCents != null && histAvgCents != null ->
+                            "At typical avg" to MaterialTheme.colorScheme.onSurfaceVariant
+                        analysis.listPriceCents != null && analysis.listPriceCents > analysis.currentPriceCents ->
+                            "Checking price history" to MaterialTheme.colorScheme.onSurfaceVariant
                         else ->
-                            MaterialTheme.colorScheme.surfaceVariant
+                            "Tap for price history" to MaterialTheme.colorScheme.onSurfaceVariant
                     }
-                    val savingsFg = when {
-                        diffCents > 0 && analysis.status == VerificationStatus.ALL_TIME_LOW ->
-                            AllTimeLowCyan
-                        diffCents > 0 ->
-                            VerifiedEmerald
-                        analysis.status == VerificationStatus.INFLATED_LIST_PRICE ->
-                            InflatedAmber
-                        else ->
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    val avgText = DiscountVerifier.formatPrice(histAvgCents)
-                    val headlineText = when {
-                        diffCents > 0 -> "Save ${DiscountVerifier.formatPrice(diffCents)}"
-                        diffCents < 0 -> "${DiscountVerifier.formatPrice(-diffCents)} above avg"
-                        else -> "Typical price"
-                    }
-                    val sublineText = when {
-                        diffCents > 0 -> "vs. $avgText avg"
-                        diffCents < 0 -> "vs. $avgText avg"
-                        else -> "no savings vs. avg"
-                    }
-                    Surface(
-                        color = savingsBg,
-                        shape = MaterialTheme.shapes.small,
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.testTag("deal_real_savings_$asin"),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalAlignment = Alignment.End,
-                        ) {
-                            Text(
-                                text = headlineText,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = savingsFg,
-                            )
-                            Text(
-                                text = sublineText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = savingsFg.copy(alpha = 0.85f),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.LocalOffer,
+                            contentDescription = null,
+                            tint = savingsTint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = savingsText,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = analysis.explanation,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                FilledTonalButton(
+                Button(
                     onClick = onOpenAmazon,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("open_amazon_button_$asin"),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("open_amazon_button_$asin"),
                 ) {
+                    Text(
+                        text = "Open",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                        ),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open Amazon")
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onViewTrends,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("trend_button_$asin"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ShowChart,
-                            contentDescription = "View price history chart",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    if (onToggleSaveToMonitor != null) {
-                        IconButton(
-                            onClick = onToggleSaveToMonitor,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("monitor_save_button_$asin"),
-                        ) {
-                            Icon(
-                                imageVector = if (isSavedToMonitor) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                contentDescription = if (isSavedToMonitor) "Saved to Monitor" else "Save to Monitor",
-                                tint = if (isSavedToMonitor) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (onToggleTrackOrAlert != null) {
-                        IconButton(
-                            onClick = onToggleTrackOrAlert,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("alert_toggle_button_$asin"),
-                        ) {
-                            val active = isAlertActive ?: isTracked
-                            Icon(
-                                imageVector = if (active) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
-                                contentDescription = if (active) "Alert active" else "Enable alert",
-                                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                if (onToggleSaveToMonitor != null) {
+                    CircularActionIconButton(
+                        onClick = onToggleSaveToMonitor,
+                        icon = if (isSavedToMonitor) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        contentDescription = if (isSavedToMonitor) "Saved to Monitor" else "Save to Monitor",
+                        active = isSavedToMonitor,
+                        testTag = "monitor_save_button_$asin",
+                    )
+                }
+
+                if (onToggleTrackOrAlert != null) {
+                    val active = isAlertActive ?: isTracked
+                    CircularActionIconButton(
+                        onClick = onToggleTrackOrAlert,
+                        icon = if (active) Icons.Filled.NotificationsActive else Icons.Outlined.Notifications,
+                        contentDescription = if (active) "Alert active" else "Enable alert",
+                        active = active,
+                        testTag = "alert_toggle_button_$asin",
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactVerificationStatusLine(
+    analysis: VerifiedDealAnalysis,
+    isLoading: Boolean,
+    isQueued: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val label: String
+    val tint: Color
+    val icon: ImageVector?
+
+    when {
+        isLoading -> {
+            label = "Verifying…"
+            tint = MaterialTheme.colorScheme.primary
+            icon = null
+        }
+        analysis.status == VerificationStatus.ALL_TIME_LOW -> {
+            label = "All-Time Low"
+            tint = AllTimeLowCyan
+            icon = Icons.Filled.Verified
+        }
+        analysis.aiSearchVerified == true -> {
+            label = "AI Verified"
+            tint = VerifiedEmerald
+            icon = Icons.Filled.VerifiedUser
+        }
+        analysis.status == VerificationStatus.GENUINE_DEAL -> {
+            label = "Verified Deal"
+            tint = VerifiedEmerald
+            icon = Icons.Filled.VerifiedUser
+        }
+        analysis.status == VerificationStatus.INFLATED_LIST_PRICE -> {
+            label = "Inflated List"
+            tint = InflatedAmber
+            icon = Icons.Filled.Warning
+        }
+        isQueued -> {
+            label = "Queued"
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            icon = Icons.Outlined.Schedule
+        }
+        analysis.status == VerificationStatus.REGULAR_PRICE -> {
+            label = "Typical Price"
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            icon = Icons.Filled.ShowChart
+        }
+        else -> {
+            label = "Unverified"
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            icon = Icons.Outlined.HourglassEmpty
+        }
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (icon == null) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = tint,
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+            ),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CircularActionIconButton(
+    onClick: () -> Unit,
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    testTag: String,
+) {
+    val borderColor = if (active) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+    val bgColor = if (active) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val tint = if (active) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.minimumInteractiveComponentSize(),
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag(testTag),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(21.dp),
+            )
         }
     }
 }
@@ -589,13 +673,16 @@ fun AmazonProductThumbnail(
         }
     }
 
+    val shape = RoundedCornerShape(14.dp)
+
     Box(
         modifier = modifier
             .size(size)
-            .clip(MaterialTheme.shapes.small)
+            .clip(shape)
             .background(
                 if (!showImageFallback) Color.White else MaterialTheme.colorScheme.surfaceVariant,
-            ),
+            )
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
         contentAlignment = Alignment.Center,
     ) {
         if (!activeUrl.isNullOrBlank() && !showImageFallback) {
@@ -615,14 +702,54 @@ fun AmazonProductThumbnail(
                 onError = { handleInvalidOrFailedLoad() },
                 modifier = Modifier
                     .size(size)
-                    .padding(3.dp),
+                    .padding(6.dp),
             )
         } else {
             Icon(
                 imageVector = Icons.Filled.ShowChart,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(size * 0.38f),
+                modifier = Modifier.size(size * 0.36f),
+            )
+        }
+    }
+}
+
+/**
+ * Sample fixture used exclusively by Compose Previews so the streamlined layout
+ * can be inspected without inserting fake records into the live Room database.
+ */
+object SampleDealData {
+    val whosTheBadGuyAnalysis: VerifiedDealAnalysis = DiscountVerifier.analyze(
+        currentPriceCents = 300,
+        listPriceCents = 1105,
+        snapshots = emptyList(),
+        minDiscountPercent = 20,
+        verifyAgainstHistory = true,
+        aiAvgCents = 1105,
+        aiLowCents = 300,
+        aiHighCents = 1499,
+    )
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFFF8FAFB)
+@Composable
+private fun DealProductCardPreview() {
+    DealScoutTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            DealProductCard(
+                asin = "B0SAMPLE01",
+                title = "Who's The Bad Guy",
+                imageUrl = null,
+                rating = 4.6f,
+                reviewCount = 412,
+                analysis = SampleDealData.whosTheBadGuyAnalysis,
+                isAlertActive = false,
+                isSavedToMonitor = false,
+                onOpenAmazon = {},
+                onViewTrends = {},
+                onToggleTrackOrAlert = {},
+                onToggleSaveToMonitor = {},
             )
         }
     }
